@@ -4,7 +4,7 @@ Traduce en vivo del inglés al español, con subtítulos y voz. También traduce
 
 | Versión | Qué traduce | Instrucciones |
 |---|---|---|
-| **Android** (10 o más nuevo) | Lo que oye el micrófono y los vídeos del teléfono, con subtítulos flotantes y modo cara a cara | [Ver](traductor-en-vivo-android/README.md) |
+| **Android** (10 o más nuevo) | Lo que oye el micrófono y los vídeos del teléfono, con subtítulos flotantes y modo cara a cara, y texto escrito | [Ver](traductor-en-vivo-android/README.md) |
 | **Windows** | Lo que oye el micrófono y lo que suena en la PC (Zoom, Meet, YouTube) | [Ver](traductor-en-vivo/README.md) |
 
 Descarga la app desde **Releases**, en esta página. La primera vez necesita internet para bajar los modelos; después funciona sin conexión.

@@ -1,6 +1,6 @@
 # Traductor en vivo para Android (inglés ↔ español)
 
-La misma app de Windows en el teléfono: subtítulos en español y voz en tus audífonos mientras alguien habla en inglés, y conversaciones en los dos sentidos. Es gratis y el sonido **no sale del teléfono**.
+La misma app de Windows en el teléfono: subtítulos en español y voz en tus audífonos mientras alguien habla en inglés, conversaciones en los dos sentidos y traducción de texto escrito. Es gratis y el sonido **no sale del teléfono**.
 
 Necesita Android 10 o más nuevo y unos 600 MB libres.
 
@@ -14,10 +14,11 @@ La primera vez que pulses Iniciar descarga unos 220 MB, y otros 305 MB la primer
 
 ## Uso
 
-1. Elige **qué quieres traducir**, en los tres botones de arriba:
+1. Elige **qué quieres traducir**, en los cuatro botones de arriba:
    - **Micrófono:** alguien habla cerca de ti.
    - **Vídeos:** lo que suena en otras apps (YouTube, Chrome…). Android pregunta si quieres compartir la pantalla: acepta. La app solo usa el sonido, y baja un poco el vídeo mientras habla la voz (se puede quitar en Opciones).
    - **Conversación:** hablas con otra persona (más abajo).
+   - **Escribir:** escribes o pegas un texto (más abajo).
 2. **Idioma de la traducción:** elige en qué idioma quieres oírla. Con **español**, traduce lo que dicen en inglés; con **inglés**, lo que dicen en español. En **La voz suena por**, elige tus audífonos y pulsa **Probar**.
 3. En **Opciones → Elegir la voz** escuchas y eliges las voces que ya tiene tu teléfono.
 4. Pulsa **Iniciar**. Si sales a otra app, los subtítulos quedan en una **ventanita flotante** que puedes mover y agrandar. Si la cierras, la app deja de escuchar.
@@ -39,6 +40,12 @@ Pulsa **Conversación** y elige tu idioma y tus audífonos. Tú oyes la traducci
 Si la voz suena por el altavoz, la app no escucha mientras habla: espera a que se quite el aviso.
 
 **Abrir la pantalla cara a cara** parte la pantalla en dos: la mitad de arriba se gira para que la otra persona lea en su idioma, y la de abajo queda en el tuyo.
+
+### Escribir
+
+Pulsa **Escribir**, escribe o pega un texto y pulsa **Traducir**. Reconoce solo si está en español o en inglés y lo pasa al otro idioma, aunque escribas sin tildes. Si se equivoca, elige el idioma arriba.
+
+Después puedes oír la traducción, copiarla o compartirla. Mientras escribes, la app no escucha.
 
 ## Diferencias con Windows
 

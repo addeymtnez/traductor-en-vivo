@@ -11,14 +11,16 @@ enum class Mode(val title: String, val icon: Int) {
     MICROPHONE("Micrófono", R.drawable.ic_mic),
     VIDEOS("Vídeos", R.drawable.ic_video),
     CONVERSATION("Conversación", R.drawable.ic_talk),
+    WRITE("Escribir", R.drawable.ic_write),
 }
 
 /** El estado de la app. Vive aunque se cierre la pantalla. Todo ocurre en el hilo principal, salvo [onAudio]. */
-class Controller(private val context: Context) : Engine.Listener {
+class Controller(private val context: Context) : Engine.Listener, Writer.Listener {
     interface Ui {
         fun showState()
         fun showSubtitles()
         fun showDevices()
+        fun showWritten()
     }
 
     val settings = Settings(context)
@@ -62,16 +64,28 @@ class Controller(private val context: Context) : Engine.Listener {
     @Volatile var waiting = false
         private set
 
-    init { devices.watch { gone -> main.post { onDevicesChanged(gone) } } }
+    var input = "" // lo que se está escribiendo
+    var written = "" // su traducción
+        private set
+    private var writtenFrom = "es"
+    private var writeTurn = 0
+    private var writer: Writer? = null
 
-    val mode get() = if (settings.conversation) Mode.CONVERSATION else if (settings.system) Mode.VIDEOS else Mode.MICROPHONE
+    init {
+        devices.watch { gone -> main.post { onDevicesChanged(gone) } }
+        status = ready
+    }
+
+    val mode get() = if (settings.writing) Mode.WRITE else if (settings.conversation) Mode.CONVERSATION else if (settings.system) Mode.VIDEOS else Mode.MICROPHONE
     val usesSystem get() = mode == Mode.VIDEOS
     val needsProjection get() = usesSystem && projection == null
-    val download get() = Models.missing(context.noBackupFilesDir, heard)
+    val download get() = Models.missing(context.noBackupFilesDir,
+        if (settings.writing) Models.writing(writingFrom(input)) else Models.listening(heard))
 
     /** Idiomas que se van a hablar: en una conversación, los dos; si no, el contrario del que quieres oír. */
     private val heard get() = if (settings.conversation) listOf("es", "en") else listOf(other(settings.language))
     private val ready get() = when {
+        settings.writing -> WRITE_HELP
         needsProjection -> "Pulsa Iniciar y permite compartir el sonido."
         settings.conversation -> "Pulsa Iniciar y hablen por turnos."
         settings.language == "es" -> "Pulsa Iniciar para traducir del inglés al español."
@@ -80,6 +94,7 @@ class Controller(private val context: Context) : Engine.Listener {
 
     /** Por dónde se dice cada idioma. En una conversación, la otra persona oye el suyo por el altavoz del teléfono. */
     private fun outputFor(language: String): String? {
+        if (settings.writing) return settings.output ?: "" // aquí la voz solo suena si pulsas «Oír»
         val mine = settings.output ?: return null
         if (!settings.conversation || language == settings.language) return mine
         return devices.speakers().keys.firstOrNull { it == Devices.PHONE_SPEAKER } ?: mine
@@ -106,7 +121,7 @@ class Controller(private val context: Context) : Engine.Listener {
                 }
             }, main)
         }
-        if (running) return
+        if (running || settings.writing) return
         if (!usesSystem) releaseCapture()
         if (needsProjection) {
             show("Abre la app y pulsa Iniciar para compartir el sonido.", true)
@@ -163,7 +178,7 @@ class Controller(private val context: Context) : Engine.Listener {
         releaseCapture()
         engine?.close()
         engine = null
-        if (!isError) show("Pulsa Iniciar.")
+        if (!isError) show(ready)
         quieter.set(false)
         changed()
     }
@@ -212,7 +227,21 @@ class Controller(private val context: Context) : Engine.Listener {
     }
 
     fun chooseMode(chosen: Mode) {
-        if (chosen != mode) change { settings.conversation = chosen == Mode.CONVERSATION; settings.system = chosen == Mode.VIDEOS }
+        if (chosen == mode) return
+        if (chosen == Mode.WRITE) {
+            ListenService.close(context)
+            shutdown() // suelta el micrófono y la memoria
+        } else if (settings.writing) {
+            quiet()
+            writeTurn = -1
+            writer?.close()
+            writer = null
+        }
+        change {
+            settings.writing = chosen == Mode.WRITE
+            settings.conversation = chosen == Mode.CONVERSATION
+            settings.system = chosen == Mode.VIDEOS
+        }
     }
     fun chooseLanguage(language: String) { if (language != settings.language) change { settings.language = language } }
     fun chooseMicrophone(name: String) = if (usesSystem) settings.microphone = name else change { settings.microphone = name }
@@ -242,6 +271,7 @@ class Controller(private val context: Context) : Engine.Listener {
     fun resizeFont(delta: Int) {
         settings.fontSize = (settings.fontSize + delta).coerceIn(14, 60)
         ui?.showSubtitles()
+        ui?.showWritten()
     }
 
     fun onDevicesChanged(headphonesGone: Boolean) {
@@ -255,6 +285,55 @@ class Controller(private val context: Context) : Engine.Listener {
     fun setLowerVideo(on: Boolean) {
         settings.lowerVideo = on
         if (!on) quieter.set(false) // sin esperar a que la voz termine
+    }
+
+    // --- texto escrito ---
+
+    /** Idioma del texto: el elegido o, en automático, el que se reconoce. */
+    private fun writingFrom(text: String): String {
+        val score = Language.score(text)
+        return settings.direction.ifEmpty { if (score > 0) "es" else if (score < 0) "en" else settings.language }
+    }
+
+    fun translateInput() {
+        val text = input.trim()
+        if (text.isEmpty()) return show(WRITE_HELP)
+        if (text.length > MAX_LETTERS) return show("El texto es muy largo. Traduce hasta $MAX_LETTERS letras cada vez.", true)
+        quiet()
+        written = ""
+        ui?.showWritten()
+        show("Preparando el traductor…")
+        val current = writer ?: Writer(context.noBackupFilesDir, this).also { writer = it }
+        writeTurn = current.translate(text, settings.direction.ifEmpty { null }, settings.language)
+    }
+
+    override fun onWriting(message: String, error: Boolean) {
+        main.post { if (settings.writing && writeTurn > 0) show(message, error) }
+    }
+
+    override fun onWritten(turn: Int, text: String, source: String, done: Boolean) {
+        main.post {
+            if (turn != writeTurn) return@post
+            written = text
+            writtenFrom = source
+            if (done) show(if (source == "es") "Traducido del español al inglés." else "Traducido del inglés al español.")
+            ui?.showWritten()
+        }
+    }
+
+    fun eraseWritten() {
+        writer?.cancel()
+        writeTurn = -1
+        quiet()
+        input = ""
+        written = ""
+        show(ready)
+        ui?.showWritten()
+    }
+
+    fun sayWritten() {
+        if (player.speaking) return quiet()
+        voice.say(written.take(MAX_SAID), other(writtenFrom), settings.voiceSpeed)
     }
 
     // --- lo ya traducido ---
@@ -358,6 +437,9 @@ class Controller(private val context: Context) : Engine.Listener {
 
     private companion object {
         const val HISTORY = 200
+        const val MAX_LETTERS = 5000
+        const val MAX_SAID = 3900 // Android no dice textos más largos
+        const val WRITE_HELP = "Escribe o pega un texto y pulsa Traducir."
         fun other(language: String) = if (language == "es") "en" else "es"
     }
 }

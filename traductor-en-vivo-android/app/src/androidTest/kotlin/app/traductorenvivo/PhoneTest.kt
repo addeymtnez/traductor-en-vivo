@@ -72,13 +72,16 @@ class PhoneTest {
             if (ok) return
             SystemClock.sleep(200)
         }
-        throw AssertionError("$what · estado: ${controller.status} · frases: ${controller.finals}")
+        throw AssertionError("$what · estado: ${controller.status} · frases: ${controller.finals} · escrito: «${controller.input}» → «${controller.written}»")
     }
 
     private fun sample(vararg rows: Subtitle) = ui { rows.forEach(controller::onSubtitle) }
 
     private fun clean() = ui {
         controller.shutdown()
+        controller.eraseWritten()
+        controller.settings.direction = ""
+        controller.chooseMode(Mode.MICROPHONE)
         controller.finals.clear()
         controller.settings.conversation = false
         controller.settings.system = false
@@ -148,10 +151,10 @@ class PhoneTest {
         clean()
     }
 
-    /** Ningún texto de la pantalla sale cortado, salvo las frases, que se desplazan. */
+    /** Ningún texto de la pantalla sale cortado, salvo las frases y lo que se escribe, que se desplazan. */
     private fun whole() = ui {
         fun check(view: android.view.View) {
-            if (view is TextView && view.isShown && view.layout != null) {
+            if (view is TextView && view !is android.widget.EditText && view.isShown && view.layout != null) {
                 val text = view.layout
                 val wide = (0 until text.lineCount).maxOf { text.getLineMax(it) } + view.compoundPaddingLeft + view.compoundPaddingRight
                 assertTrue("«${view.text}» sale recortado", (0 until text.lineCount).all { text.getEllipsisCount(it) == 0 })
@@ -165,13 +168,13 @@ class PhoneTest {
     }
 
     /** Espera a que la app se vea entera tras girar: el teléfono simulado a veces tarda y la pantalla sale negra. */
-    private fun turned(wide: Boolean) {
+    private fun turned(wide: Boolean, button: String = "Iniciar") {
         val limit = SystemClock.elapsedRealtime() + 20_000
         while (SystemClock.elapsedRealtime() < limit) {
             val shot = test.uiAutomation.takeScreenshot()?.copy(Bitmap.Config.ARGB_8888, false)
-            if (shot != null && (shot.width > shot.height) == wide && onScreen("Iniciar") != null) {
+            if (shot != null && (shot.width > shot.height) == wide && onScreen(button) != null) {
                 // El botón es naranja: si ahí se ve negro, la pantalla no se ha dibujado.
-                val at = Rect().also(onScreen("Iniciar")!!::getBoundsInScreen)
+                val at = Rect().also(onScreen(button)!!::getBoundsInScreen)
                 val color = shot.getPixel(at.left + 40, at.centerY())
                 if (android.graphics.Color.red(color) > 150) return
             }
@@ -365,6 +368,138 @@ class PhoneTest {
         tapOnScreen("Borrar")
         waitFor(10, "No borró") { controller.finals.none { it.id == 950 } }
         clean()
+    }
+
+    /** Texto escrito: con el teclado de verdad, en los dos sentidos, y se puede oír, copiar y borrar. */
+    @Test fun f_writtenText() {
+        clean()
+        shell("settings put secure show_ime_with_hard_keyboard 1")
+        press("Iniciar")
+        waitFor(60, "No empezó") { controller.status.startsWith("Escuchando") }
+        press("Escribir")
+        assertTrue("Siguió escuchando", !controller.running)
+        whole()
+        picture("17-escribir")
+        tapOnScreen("Escribe o pega aquí")
+        SystemClock.sleep(3000)
+        val insets = rule.activity.window.decorView.rootWindowInsets
+        assertTrue("No salió el teclado", insets.isVisible(android.view.WindowInsets.Type.ime()))
+        writable()
+        shell("input text manana%sno")
+        // Conectar un teclado a mitad de una frase no puede cortarla.
+        ui { rule.activity.onConfigurationChanged(rule.activity.resources.configuration) }
+        shell("input text %spuedo%sir")
+        SystemClock.sleep(1000)
+        picture("18-escribir-teclado")
+        waitFor(20, "No se escribió") { controller.input.lowercase().trim() == "manana no puedo ir" }
+        whole()
+        // El botón tiene que quedar por encima del teclado.
+        val button = Rect().also(onScreen("Traducir")!!::getBoundsInScreen)
+        val keyboard = insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+        assertTrue("El teclado tapa «Traducir»", button.bottom <= rule.activity.window.decorView.height - keyboard)
+        tapOnScreen("Traducir")
+        translated("es", "can't", "tomorrow")
+        whole()
+        picture("19-escrito")
+        press("Oír")
+        waitFor(20, "No leyó la traducción") { controller.isSpeaking("en") }
+        waitFor(20, "No terminó de leer") { !controller.speaking }
+        press("Copiar")
+
+        // Se corrige el idioma a mano, y vuelve a automático.
+        press("Automático (español o inglés)")
+        tapOnScreen("Español → Inglés")
+        waitFor(10, "No cambió la dirección") { controller.settings.direction == "es" }
+        translated("es", "tomorrow")
+        press("Español → Inglés")
+        tapOnScreen("Automático (español o inglés)")
+        waitFor(10, "No volvió a automático") { controller.settings.direction == "" }
+        translated("es", "tomorrow")
+
+        write("Hello Maria,\n\nCan you call me later? I can't come tomorrow because I'm sick.\nThank you")
+        translated("en", "mañana", "gracias")
+        assertTrue("Perdió las líneas: ${controller.written}", controller.written.lines().size == 4)
+        write("house")
+        translated("en", "casa")
+
+        // Con datos móviles se pregunta antes de descargar lo que falta para escribir.
+        val piece = File(app.noBackupFilesDir, "es-en").listFiles()!!.first { it.isFile }
+        val aside = File(app.noBackupFilesDir, "aparte.txt")
+        assertTrue(piece.renameTo(aside))
+        shell("svc wifi disable")
+        SystemClock.sleep(5000)
+        try {
+            write("Quiero cambiar mi cita.")
+            SystemClock.sleep(1000)
+            tapOnScreen("Esperar al wifi")
+            assertTrue("Descargó sin preguntar", !piece.exists())
+        } finally {
+            aside.renameTo(piece)
+            shell("svc wifi enable")
+        }
+
+        write("Hola María:\n\nMañana no puedo ir a trabajar porque estoy enferma. ¿Podemos cambiar el turno al viernes?\n\nGracias")
+        translated("es", "friday", "thank")
+        ui { rule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        SystemClock.sleep(1500)
+        turned(wide = true, "Traducir")
+        whole()
+        picture("20-escribir-horizontal")
+        lateinit var box: Rect
+        ui { box = Rect().also(edit(rule.activity.window.decorView)!!::getGlobalVisibleRect) }
+        shell("input tap ${box.centerX()} ${box.centerY()}")
+        SystemClock.sleep(3000)
+        writable()
+        shell("input text zz")
+        waitFor(20, "No se escribió en horizontal") { "zz" in controller.input }
+        picture("22-escribir-horizontal-teclado")
+        press("Traducir")
+        translated("es", "friday")
+        ui { rule.activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+        SystemClock.sleep(1500)
+        turned(wide = false, "Traducir")
+        assertTrue("Girar borró el texto", controller.input.startsWith("Hola") && controller.written.isNotEmpty())
+        try {
+            shell("wm size 840x1870")
+            SystemClock.sleep(2500)
+            turned(wide = false, "Traducir")
+            whole()
+            picture("21-escribir-estrecho")
+        } finally {
+            shell("wm size reset")
+            SystemClock.sleep(2500)
+        }
+        press("Borrar")
+        assertTrue(controller.input.isEmpty() && controller.written.isEmpty())
+
+        // Al volver, el micrófono sigue funcionando.
+        press("Micrófono")
+        press("Iniciar")
+        waitFor(60, "No volvió a escuchar") { controller.status.startsWith("Escuchando") }
+        clean()
+    }
+
+    private fun edit(view: android.view.View): android.widget.EditText? = view as? android.widget.EditText
+        ?: (view as? android.view.ViewGroup)?.let { group -> (0 until group.childCount).firstNotNullOfOrNull { edit(group.getChildAt(it)) } }
+
+    /** Con el teclado abierto, la caja conserva el cursor y se ve. */
+    private fun writable() = ui {
+        val box = edit(rule.activity.window.decorView)!!
+        assertTrue("La caja perdió el cursor al salir el teclado", box.hasFocus())
+        assertTrue("La caja no se ve: ${box.height}", box.height >= box.lineHeight)
+    }
+
+    private fun write(text: String) {
+        ui { controller.input = text; controller.ui!!.showWritten() }
+        press("Traducir")
+    }
+
+    private fun translated(from: String, vararg words: String) {
+        val end = if (from == "es") "Traducido del español al inglés." else "Traducido del inglés al español."
+        waitFor(90, "No tradujo bien") {
+            controller.status == end && words.all { it in controller.written.lowercase() }
+        }
+        Log.i(TAG, "escrito | ${controller.input} | ${controller.written}".replace("\n", " / "))
     }
 
     /** Traduce lo que suena en otra app, como un vídeo de YouTube. */

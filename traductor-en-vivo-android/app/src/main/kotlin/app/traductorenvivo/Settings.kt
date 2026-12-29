@@ -11,6 +11,8 @@ class Settings(context: Context) {
 
     var system by flag(false) // falso: micrófono
     var conversation by flag(false)
+    var writing by flag(false) // traducir texto escrito
+    var direction by text("") // idioma de lo que escribes; vacío: se reconoce solo
     var microphone by text("") // vacío: el que use Android
     var showOriginal by flag(true)
     var keepTranscript by flag(false) // apagado: guardar lo que dicen otros requiere su permiso

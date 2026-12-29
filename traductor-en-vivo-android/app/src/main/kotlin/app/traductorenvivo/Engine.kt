@@ -66,9 +66,9 @@ class Engine(private val models: File, private val heard: List<String>, val list
             val translators: Map<String, Translator>
             val vad: Vad
             try {
-                if (Models.missing(models, heard) > 0) {
+                if (Models.missing(models, Models.listening(heard)) > 0) {
                     var shown = -1
-                    Models.download(models, heard, { closed }) { percent ->
+                    Models.download(models, Models.listening(heard), { closed }) { percent ->
                         if (percent != shown) listener.onStatus("Descargando lo necesario… $percent %. Solo la primera vez.")
                         shown = percent
                     }

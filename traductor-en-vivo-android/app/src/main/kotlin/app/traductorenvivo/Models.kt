@@ -46,21 +46,23 @@ object Models {
     fun translation(from: String) = if (from == "en") "en-es" else "es-en"
 
     /** Lo que hace falta para entender y traducir esos idiomas. */
-    private fun needed(heard: List<String>): List<Pack> {
-        val folders = heard.flatMap { listOf(speech(it), translation(it)) } + "pausas"
-        return PACKS.filter { it.folder in folders }
-    }
+    fun listening(heard: List<String>) = heard.flatMap { listOf(speech(it), translation(it)) }.toSet() + "pausas"
+
+    /** Lo que hace falta para traducir texto escrito en [source]; sin él, en cualquiera de los dos idiomas. */
+    fun writing(source: String?) = (source?.let(::listOf) ?: listOf("es", "en")).map(::translation).toSet()
+
+    private fun needed(folders: Set<String>) = PACKS.filter { it.folder in folders }
 
     /** Bytes que faltan por descargar. */
-    fun missing(root: File, heard: List<String>): Long =
-        needed(heard).sumOf { pack -> pack.items.filter { !File(root, "${pack.folder}/${it.name}").exists() }.sumOf { it.size } }
+    fun missing(root: File, folders: Set<String>): Long =
+        needed(folders).sumOf { pack -> pack.items.filter { !File(root, "${pack.folder}/${it.name}").exists() }.sumOf { it.size } }
 
     /** Descarga lo que falte. [progress] recibe de 0 a 100. Si se corta, la próxima vez sigue donde iba. */
     @Synchronized // dos descargas a la vez estropearían el mismo archivo
-    fun download(root: File, heard: List<String>, cancelled: () -> Boolean, progress: (Int) -> Unit) {
-        val total = missing(root, heard)
+    fun download(root: File, folders: Set<String>, cancelled: () -> Boolean, progress: (Int) -> Unit) {
+        val total = missing(root, folders)
         var before = 0L
-        for (pack in needed(heard)) for (item in pack.items) {
+        for (pack in needed(folders)) for (item in pack.items) {
             val target = File(root, "${pack.folder}/${item.name}")
             if (target.exists()) continue
             target.parentFile?.mkdirs()

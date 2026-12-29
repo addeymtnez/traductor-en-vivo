@@ -20,14 +20,20 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.text.Editable
+import android.text.InputType
 import android.text.TextUtils
+import android.text.TextWatcher
 import android.util.Rational
 import android.view.Gravity
 import android.view.Menu
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
@@ -52,6 +58,15 @@ class MainActivity : Activity(), Controller.Ui {
     private lateinit var languageBox: DeviceBox
     private lateinit var outputBox: DeviceBox
     private lateinit var testButton: TextView
+    private lateinit var subtitles: View
+    private lateinit var writing: View
+    private lateinit var outputCard: View
+    private lateinit var input: EditText
+    private lateinit var result: TextView
+    private lateinit var sayButton: TextView
+    private lateinit var resultButtons: List<TextView>
+    private val voiceSettings = mutableListOf<View>() // no hacen falta al escribir
+    private var typing = false // el teclado está abierto
     private lateinit var scroll: ScrollView
     private lateinit var list: LinearLayout
     private lateinit var latest: TextView
@@ -60,6 +75,7 @@ class MainActivity : Activity(), Controller.Ui {
     private lateinit var face: FaceView
     private lateinit var faceButton: TextView
     private var wide = false // en horizontal
+    private var built = 0 to 0 // tamaño para el que se construyó la pantalla
     private var hidden = false // controles ocultos
     private var following = true // se ve lo último, salvo que subas a releer
     private var small = false // ventanita flotante
@@ -71,6 +87,14 @@ class MainActivity : Activity(), Controller.Ui {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         build()
+        window.decorView.setOnApplyWindowInsetsListener { view, insets ->
+            @Suppress("DEPRECATION")
+            val open = if (Build.VERSION.SDK_INT >= 30) insets.isVisible(WindowInsets.Type.ime())
+                else insets.systemWindowInsetBottom > dp(120)
+            // Al momento, no después: si la caja se queda sin altura, Android le quita el cursor y no se puede escribir.
+            if (open != typing) { typing = open; arrange() }
+            view.onApplyWindowInsets(insets)
+        }
     }
 
     override fun onStart() {
@@ -116,12 +140,14 @@ class MainActivity : Activity(), Controller.Ui {
         showDevices()
         showState()
         showSubtitles()
+        showWritten()
     }
 
     // --- construcción ---
 
     private fun build() {
-        wide = resources.configuration.screenWidthDp >= 600
+        built = size(resources.configuration)
+        wide = built.first >= 600
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.WHITE) }
         toolbar = buildToolbar()
         header = buildHeader()
@@ -133,7 +159,10 @@ class MainActivity : Activity(), Controller.Ui {
         controls = buildControls()
         body.addView(controls, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         if (!wide) body.addView(toolbar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4) })
-        body.addView(buildSubtitles(), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) })
+        subtitles = buildSubtitles()
+        body.addView(subtitles, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) })
+        writing = buildWriting()
+        body.addView(writing, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(8) })
         footer = buildFooter()
         body.addView(footer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
@@ -196,12 +225,18 @@ class MainActivity : Activity(), Controller.Ui {
             button(mode.title, 14f) { withStart { controller.chooseMode(mode) } }.apply {
                 maxLines = 1
                 setPadding(dp(4), dp(8), dp(4), dp(6))
-                setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                if (wide) setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                else centerWithIcon()
             }
         }
-        val bar = LinearLayout(this)
-        modes.values.forEachIndexed { i, view ->
-            bar.addView(view, LinearLayout.LayoutParams(0, dp(64), 1f).apply { if (i > 0) marginStart = dp(8) })
+        // En vertical, dos filas: cuatro botones seguidos quedarían apretados.
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        modes.values.chunked(if (wide) 4 else 2).forEachIndexed { at, views ->
+            bar.addView(LinearLayout(this).apply {
+                views.forEachIndexed { i, view ->
+                    addView(view, LinearLayout.LayoutParams(0, dp(if (wide) 64 else 46), 1f).apply { if (i > 0) marginStart = dp(8) })
+                }
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (at > 0) topMargin = dp(8) })
         }
         modeHint = label("", 14f, Look.GRAY).apply { setPadding(dp(2), dp(6), dp(2), 0) }
         val what = LinearLayout(this).apply {
@@ -211,6 +246,7 @@ class MainActivity : Activity(), Controller.Ui {
         }
 
         languageBox = DeviceBox(this, "Idioma en el que oyes la traducción") { box ->
+            if (settings.writing) return@DeviceBox chooseDirection(box)
             val codes = LANGUAGES.keys.toList()
             menu(box, LANGUAGES.values.toList(), codes.indexOf(settings.language)) {
                 withStart { controller.chooseLanguage(codes[it]) }
@@ -238,9 +274,12 @@ class MainActivity : Activity(), Controller.Ui {
             }
             caption("Idioma de la traducción", 0)
             row(languageBox, null, if (wide) 0 else 4)
+            val shared = childCount
             caption("La voz suena por", 10)
             row(outputBox, testButton, if (wide) 8 else 4)
             addView(spoken, LinearLayout.LayoutParams(MATCH_PARENT, dp(4)).apply { topMargin = dp(8) })
+            voiceSettings.clear()
+            for (i in shared until childCount) voiceSettings += getChildAt(i)
         }
         return LinearLayout(this).apply {
             orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
@@ -253,6 +292,94 @@ class MainActivity : Activity(), Controller.Ui {
                 addView(how, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
                 addView(faceButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
             }
+        }
+    }
+
+    /** Icono y texto juntos en el centro del botón. */
+    private fun TextView.centerWithIcon() {
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        compoundDrawablePadding = dp(8)
+        addOnLayoutChangeListener { view, left, _, right, _, _, _, _, _ ->
+            val side = maxOf(dp(4), (right - left - dp(22) - dp(8) - paint.measureText(text.toString()).toInt()) / 2)
+            if (view.paddingLeft != side) view.post { setPadding(side, 0, 0, 0) }
+        }
+    }
+
+    /** Arriba se escribe y debajo sale la traducción; en horizontal, una al lado de la otra. */
+    private fun buildWriting(): View {
+        fun small(text: String, action: () -> Unit) = button(text, 15f, action).apply {
+            minHeight = dp(40)
+            setPadding(dp(14), 0, dp(14), 0)
+            paintButton(false)
+        }
+        fun card(content: View, vararg buttons: TextView) = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Look.box(context, Color.WHITE, Look.LINE, 12)
+            setPadding(dp(12), dp(8), dp(12), dp(10))
+            addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(LinearLayout(context).apply {
+                buttons.forEachIndexed { i, button ->
+                    addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (i > 0) marginStart = dp(8) })
+                }
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        }
+        input = EditText(this).apply {
+            hint = "Escribe o pega aquí"
+            setHintTextColor(Look.GRAY)
+            setTextColor(Look.INK)
+            background = null
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(0, 0, 0, 0)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setText(controller.input)
+            setSelection(text.length)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                override fun afterTextChanged(s: Editable?) { controller.input = s.toString() }
+            })
+        }
+        result = label("", 16f, Look.INK).apply { setTextIsSelectable(true) }
+        sayButton = small("Oír") { controller.sayWritten() }
+        resultButtons = listOf(sayButton, small("Copiar") { copy(controller.written) }, small("Compartir") { share(controller.written) })
+        outputCard = card(ScrollView(this).apply { defaultFocusHighlightEnabled = false; addView(result) }, *resultButtons.toTypedArray())
+        return LinearLayout(this).apply {
+            orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            val params = { first: Boolean ->
+                if (wide) LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { if (!first) marginStart = dp(12) }
+                else LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { if (!first) topMargin = dp(8) }
+            }
+            addView(card(input, small("Pegar", ::paste), small("Borrar") { controller.eraseWritten() }), params(true))
+            addView(outputCard, params(false))
+        }
+    }
+
+    private fun paste() {
+        val text = getSystemService(ClipboardManager::class.java)!!.primaryClip?.getItemAt(0)?.coerceToText(this)
+        if (text.isNullOrEmpty()) return controller.notice("No hay nada copiado.")
+        input.text.replace(minOf(input.selectionStart, input.selectionEnd).coerceAtLeast(0), maxOf(input.selectionStart, input.selectionEnd).coerceAtLeast(0), text.toString())
+    }
+
+    private fun chooseDirection(box: DeviceBox) {
+        val codes = DIRECTIONS.keys.toList()
+        menu(box, DIRECTIONS.values.toList(), codes.indexOf(settings.direction)) {
+            settings.direction = codes[it]
+            showDevices()
+            if (controller.written.isNotEmpty()) toggle() // corrige lo que ya estaba traducido
+        }
+    }
+
+    override fun showWritten() {
+        if (input.text.toString() != controller.input) { input.setText(controller.input); input.setSelection(input.text.length) }
+        val size = maxOf(16f, settings.fontSize * 0.75f)
+        val text = controller.written
+        input.textSize = size
+        result.textSize = if (text.isEmpty()) 15f else size
+        result.setTextColor(if (text.isEmpty()) Look.GRAY else Look.INK)
+        result.text = text.ifEmpty { "Aquí saldrá la traducción. Puede tener errores: confirma lo importante." }
+        for (button in resultButtons) {
+            button.isEnabled = text.isNotEmpty()
+            button.paintButton(false)
         }
     }
 
@@ -322,9 +449,16 @@ class MainActivity : Activity(), Controller.Ui {
         if (!talking) facing = false
         face.visibility = if (facing && !small) View.VISIBLE else View.GONE
         faceButton.visibility = if (talking) View.VISIBLE else View.GONE
-        controls.visibility = if (hidden || small) View.GONE else View.VISIBLE
-        header.visibility = if (small) View.GONE else View.VISIBLE
-        toolbar.visibility = if (small) View.GONE else View.VISIBLE
+        val write = settings.writing
+        val focused = write && typing // con el teclado abierto, todo el sitio es para escribir
+        controls.visibility = if (hidden || small || focused) View.GONE else View.VISIBLE
+        subtitles.visibility = if (write) View.GONE else View.VISIBLE
+        writing.visibility = if (write) View.VISIBLE else View.GONE
+        outputCard.visibility = if (focused && !wide) View.GONE else View.VISIBLE
+        for (view in voiceSettings) view.visibility = if (write) View.GONE else View.VISIBLE
+        heard.visibility = if (write) View.GONE else View.VISIBLE
+        header.visibility = if (small || focused && wide) View.GONE else View.VISIBLE
+        toolbar.visibility = if (small || focused && !wide) View.GONE else View.VISIBLE
         footer.visibility = if (small) View.GONE else View.VISIBLE
         controlsButton.text = if (hidden) "Mostrar ajustes" else "Ocultar ajustes"
         controlsButton.icon(if (hidden) R.drawable.ic_more else R.drawable.ic_less, if (wide) Color.WHITE else Look.DARK)
@@ -337,16 +471,19 @@ class MainActivity : Activity(), Controller.Ui {
         for ((mode, view) in modes) {
             view.paintButton(mode == controller.mode)
             val drawing = getDrawable(mode.icon)!!.mutate().apply { setTint(view.currentTextColor); setBounds(0, 0, dp(22), dp(22)) }
-            view.setCompoundDrawablesRelative(null, drawing, null, null)
+            if (wide) view.setCompoundDrawablesRelative(null, drawing, null, null)
+            else view.setCompoundDrawablesRelative(drawing, null, null, null)
         }
         val theirs = LANGUAGES.filterKeys { it != settings.language }.values.first().lowercase()
         modeHint.text = when (controller.mode) {
             Mode.MICROPHONE -> "Traduce a quien habla $theirs cerca de ti."
             Mode.VIDEOS -> "Traduce lo que suena en YouTube, Chrome y otras apps."
+            Mode.WRITE -> "Traduce un mensaje o cualquier texto que escribas."
             Mode.CONVERSATION -> "Hablen por turnos. La otra persona oye el $theirs por el altavoz."
         }
         val chosen = settings.output
-        languageBox.show("Oír en ${LANGUAGES.getValue(settings.language).lowercase()}")
+        languageBox.show(if (settings.writing) DIRECTIONS.getValue(settings.direction)
+            else "Oír en ${LANGUAGES.getValue(settings.language).lowercase()}")
         outputBox.show(when (chosen) { null -> SILENT; "" -> DEFAULT; else -> chosen })
         testButton.isEnabled = chosen != null
         testButton.paintButton(false)
@@ -354,7 +491,7 @@ class MainActivity : Activity(), Controller.Ui {
 
     override fun showState() {
         val running = controller.running
-        start.text = if (running) "Pausar" else "Iniciar"
+        start.text = if (settings.writing) "Traducir" else if (running) "Pausar" else "Iniciar"
         start.setTextColor(if (running) Look.DARK else Color.WHITE)
         start.background = Look.touchable(this, Look.box(this, if (running) Color.WHITE else Look.DARK, Look.DARK, 10, 2f), !running)
         status.text = controller.status
@@ -419,6 +556,8 @@ class MainActivity : Activity(), Controller.Ui {
         // Raíz cuadrada: la voz normal ocupa media barra en vez de un hilo.
         heard.set(if (controller.running) kotlin.math.sqrt(controller.takeLevel()) else 0f)
         spoken.set(if (controller.speaking) 0.7f else 0f)
+        val say = if (controller.speaking) "Parar" else "Oír"
+        if (settings.writing && sayButton.text != say) sayButton.text = say
     }
 
     // --- menús ---
@@ -532,7 +671,15 @@ class MainActivity : Activity(), Controller.Ui {
 
     // --- iniciar: permisos, descarga y captura ---
 
-    private fun toggle() = if (controller.running) controller.stop() else begin()
+    private fun toggle() = when {
+        settings.writing -> {
+            getSystemService(InputMethodManager::class.java)!!.hideSoftInputFromWindow(input.windowToken, 0)
+            input.clearFocus()
+            if (controller.input.isBlank()) controller.translateInput() else withDownload(controller::translateInput)
+        }
+        controller.running -> controller.stop()
+        else -> begin()
+    }
 
     /** Si al cambiar hace falta un permiso o una descarga para seguir, se pregunta en el momento. */
     private fun withStart(change: () -> Unit) {
@@ -547,14 +694,19 @@ class MainActivity : Activity(), Controller.Ui {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return requestPermissions(wanted.toTypedArray(), 1)
         }
+        withDownload(::capture)
+    }
+
+    /** Con datos móviles se pregunta antes de descargar. */
+    private fun withDownload(go: () -> Unit) {
         val missing = controller.download
         val metered = getSystemService(ConnectivityManager::class.java)!!.isActiveNetworkMetered
         if (missing > 0 && metered) {
             AlertDialog.Builder(this).setTitle("Descargar ${missing / 1_000_000} MB")
                 .setMessage("Solo hace falta la primera vez. Ahora mismo usarías tus datos móviles: es mejor con wifi.")
-                .setPositiveButton("Descargar ahora") { _, _ -> capture() }
+                .setPositiveButton("Descargar ahora") { _, _ -> go() }
                 .setNegativeButton("Esperar al wifi", null).show()
-        } else capture()
+        } else go()
     }
 
     private fun capture() {
@@ -622,12 +774,22 @@ class MainActivity : Activity(), Controller.Ui {
     override fun onConfigurationChanged(configuration: Configuration) {
         super.onConfigurationChanged(configuration)
         if (small || isInPictureInPictureMode) return
+        // Conectar un teclado también avisa aquí: rehacer la pantalla cortaría lo que se está escribiendo.
+        if (size(configuration) == built) return
+        val cursor = if (input.hasFocus()) input.selectionStart else -1
         build() // en horizontal, las tarjetas van en una fila como en Windows
         refresh()
+        if (cursor >= 0) {
+            input.requestFocus()
+            input.setSelection(cursor.coerceAtMost(input.text.length))
+        }
     }
+
+    private fun size(configuration: Configuration) = configuration.screenWidthDp to configuration.screenHeightDp
 
     private companion object {
         val LANGUAGES = linkedMapOf("es" to "Español", "en" to "Inglés")
+        val DIRECTIONS = linkedMapOf("" to "Automático (español o inglés)", "es" to "Español → Inglés", "en" to "Inglés → Español")
         const val SILENT = "Sin voz (solo subtítulos)"
         const val DEFAULT = "Automático"
     }

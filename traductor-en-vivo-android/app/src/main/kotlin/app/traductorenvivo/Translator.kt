@@ -35,6 +35,11 @@ class Translator(folder: File, private val source: String, threads: Int = 4) : A
                 ?: tidy(decode(search(encode(sentence), if (final) BEAM else 1)), sentence)
         }
 
+    /** Una frase escrita: se traduce tal cual, sin quitarle muletillas. */
+    fun written(sentence: String): String =
+        (Phrases.lookup(sentence, source) ?: tidy(decode(search(encode(sentence), BEAM)), sentence))
+            .replace(Regex("(?<=\\w) '(?=(?:t|s|m|d|re|ll|ve)\\b)"), "'") // «can 't»
+
     private fun encode(sentence: String): LongArray {
         val unknown = ids.getValue("<unk>")
         return (pieces.encode(sentence).take(MAX_INPUT).map { (ids[it] ?: unknown).toLong() } + END.toLong()).toLongArray()

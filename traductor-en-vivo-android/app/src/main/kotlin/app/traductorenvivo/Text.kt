@@ -106,21 +106,34 @@ object Language {
 
     /** «en», «es», o null si no hay forma de saberlo («No»). */
     fun guess(text: String): String? {
-        val en = Phrases.knows(text, "en")
-        val es = Phrases.knows(text, "es")
-        if (en != es) return if (en) "en" else "es"
-        if (en) return null
-        var score = 0.0 // positivo: español
+        if (Phrases.knows(text, "en") && Phrases.knows(text, "es")) return null
+        val score = score(text, emptySet(), emptySet())
+        return if (score > 0) "es" else if (score < 0) "en" else null
+    }
+
+    // Palabras que ayudan cuando se escribe deprisa y sin tildes.
+    private val EN_WRITTEN = "please tomorrow today cant dont im hello thanks".split(" ").toSet()
+    private val ES_WRITTEN = setOf("hoy", "hola", "gracias")
+
+    /** Para texto escrito. Positivo: español. Negativo: inglés. Cuanto más lejos de cero, más seguro. */
+    fun score(text: String): Double = score(text, EN_WRITTEN, ES_WRITTEN + ACCENTED.keys)
+
+    private fun score(text: String, moreEn: Set<String>, moreEs: Set<String>): Double {
+        val known = Phrases.knows(text, "en")
+        if (known != Phrases.knows(text, "es")) return if (known) -9.0 else 9.0
+        var score = 0.0
         for (raw in words(text.lowercase().replace('’', '\''))) {
             val word = raw.trim { !it.isLetterOrDigit() }
             if (word.isEmpty()) continue
-            if (word in ES) score += 2
-            if (word in EN) score -= 2
-            if (word !in ES && word !in EN) {
+            val es = word in ES || word in moreEs
+            val en = word in EN || word in moreEn
+            if (es) score += 2
+            if (en) score -= 2
+            if (!es && !en) {
                 score += 0.6 * ES_FORM.findAll(word).count() - 0.8 * EN_FORM.findAll(word).count()
             }
         }
         if ('¿' in text || '¡' in text) score += 3
-        return if (score > 0) "es" else if (score < 0) "en" else null
+        return score
     }
 }
