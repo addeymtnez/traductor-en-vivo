@@ -8,7 +8,7 @@ import pytest
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="solo Windows")
 
 SCRIPT = """
-import sys, tempfile
+import os, sys, tempfile
 from pathlib import Path
 sys.path[:0] = [".", "tests"]
 from PySide6.QtTest import QTest
@@ -26,6 +26,9 @@ w.showMinimized(); QTest.qWait(500)
 assert w.isMinimized()
 w.showNormal(); QTest.qWait(500)
 assert w.geometry() == normal
+folder = Path(os.environ.get("CAPTURAS") or tempfile.mkdtemp())
+folder.mkdir(exist_ok=True)
+check_nothing_is_cut_off(w, lambda name: w.grab().save(str(folder / f"{name}.png")))
 w.close()
 print("BIEN")
 """

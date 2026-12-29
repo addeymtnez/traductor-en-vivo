@@ -1,8 +1,10 @@
 """Colores y piezas visuales de la ventana."""
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QByteArray, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QPushButton, QStyle, QStyleOptionComboBox, QVBoxLayout, QWidget,
+    QComboBox, QLabel, QPushButton, QSizePolicy, QStyle, QStyleOptionComboBox, QTextBrowser, QToolButton, QVBoxLayout,
+    QWidget,
 )
 
 ORANGE = "#D97757"
@@ -22,18 +24,23 @@ QToolTip {{ background: white; color: {INK}; border: 1px solid {LINE}; }}
     border-radius: 8px; padding: 5px 11px; font-weight: 600; }}
 #header QPushButton:hover {{ background: rgba(255,255,255,50); }}
 #header QPushButton:focus {{ border-color: white; }}
-#header QPushButton:checked {{ background: white; color: {ORANGE_DARK}; }}
 #header QPushButton#close:hover {{ background: #C42B1C; }}
 #header QPushButton::menu-indicator {{ image: none; }}
 #card {{ background: white; border: 1px solid {LINE}; border-radius: 12px; }}
-#card[active="true"] {{ background: {SOFT}; border: 1px solid {ORANGE}; }}
-#card QPushButton {{ background: white; color: {ORANGE_DARK}; border: 1px solid {ORANGE};
-    border-radius: 8px; padding: 6px 10px; font-weight: 600; }}
-#card QPushButton:hover {{ background: {SOFT}; }}
-#card QPushButton:checked {{ background: {ORANGE_DARK}; color: white; border-color: {ORANGE_DARK}; }}
-#card QPushButton:focus {{ border: 2px solid {ORANGE_DARK}; padding: 5px 9px; }}
-#card QPushButton:disabled {{ background: white; color: {GRAY}; border-color: {LINE}; }}
-#cardTitle {{ font-weight: 600; }}
+#mode {{ background: white; color: {ORANGE_DARK}; border: 1px solid {ORANGE}; border-radius: 10px;
+    padding: 6px 4px; font-weight: 600; }}
+#mode:hover {{ background: {SOFT}; }}
+#mode:checked {{ background: {ORANGE_DARK}; color: white; border-color: {ORANGE_DARK}; }}
+#mode:focus {{ border: 2px solid {INK}; padding: 5px 3px; }}
+#plain {{ background: white; color: {ORANGE_DARK}; border: 1px solid {ORANGE};
+    border-radius: 8px; padding: 6px 12px; font-weight: 600; }}
+#plain:hover {{ background: {SOFT}; }}
+#plain:focus {{ border: 2px solid {ORANGE_DARK}; padding: 5px 11px; }}
+#plain:disabled {{ color: {GRAY}; border-color: {LINE}; }}
+#hint, #caption {{ color: {GRAY}; }}
+#caption {{ font-size: 12px; }}
+#language {{ font-weight: 600; }}
+QMessageBox {{ background: white; }}
 QComboBox {{ background: white; border: 1px solid {LINE}; border-radius: 8px; padding: 6px 26px 6px 10px; }}
 QComboBox:hover, QComboBox:focus {{ border-color: {ORANGE}; }}
 QComboBox::drop-down {{ border: none; width: 0; }}
@@ -123,22 +130,62 @@ class LevelBar(QWidget):
             painter.drawRoundedRect(0, 0, max(5, int(self.width() * self._level)), self.height(), 2.5, 2.5)
 
 
-class Card(QFrame):
-    """Tarjeta con cabecera, selector y barra de volumen. Todas miden lo mismo."""
+ICONS = {
+    "mic": "M12,14c1.66,0 3,-1.34 3,-3V5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6C9,12.66 10.34,14 12,14zM17,11c0,2.76 -2.24,5"
+           " -5,5s-5,-2.24 -5,-5H5c0,3.53 2.61,6.43 6,6.92V21h2v-3.08c3.39,-0.49 6,-3.39 6,-6.92H17z",
+    "video": "M10,16.5l6,-4.5l-6,-4.5V16.5zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10s10,-4.48 10,-10S17.52,2 12,2z"
+             "M12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8s8,3.59 8,8S16.41,20 12,20z",
+    "talk": "M21,6h-2v9H6v2c0,0.55 0.45,1 1,1h11l4,4V7C22,6.45 21.55,6 21,6zM17,12V3c0,-0.55 -0.45,-1 -1,-1H3"
+            "C2.45,2 2,2.45 2,3v14l4,-4h10C16.55,13 17,12.55 17,12z",
+    "options": "M3,17v2h6v-2H3zM3,5v2h10V5H3zM13,21v-2h8v-2h-8v-2h-2v6H13zM7,9v2H3v2h4v2h2V9H7zM21,13v-2H11v2H21z"
+               "M15,9h2V7h4V5h-4V3h-2V9z",
+    "less": "M12,8l-6,6l1.41,1.41L12,10.83l4.59,4.58L18,14z",
+    "more": "M16.59,8.59L12,13.17L7.41,8.59L6,10l6,6l6,-6z",
+}
 
-    def __init__(self, header: list[tuple[QWidget, int]], box: DeviceBox):
+
+def icon(name: str, color: str, checked: str | None = None) -> QIcon:
+    """Dibujo de un solo color; `checked` es el color cuando el botón está elegido."""
+    result = QIcon()
+    for state, paint in ((QIcon.State.Off, color), (QIcon.State.On, checked or color)):
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="{paint}" d="{ICONS[name]}"/></svg>'
+        picture = QPixmap(72, 72)  # grande, para que se vea nítido en pantallas de mucha resolución
+        picture.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(picture)
+        QSvgRenderer(QByteArray(svg.encode())).render(painter)
+        painter.end()
+        result.addPixmap(picture, QIcon.Mode.Normal, state)
+    return result
+
+
+class ModeButton(QToolButton):
+    """Botón grande con dibujo encima: qué se quiere traducir."""
+
+    def __init__(self, text: str, drawing: str):
         super().__init__()
-        self.setObjectName("card")
-        self.level = LevelBar()
-        top = QHBoxLayout()
-        for widget, stretch in header:
-            top.addWidget(widget, stretch)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(8)
-        layout.addLayout(top)
-        layout.addWidget(box)
-        layout.addWidget(self.level)
+        self.setObjectName("mode")
+        self.setText(text)
+        self.setIcon(icon(drawing, ORANGE_DARK, "white"))
+        self.setIconSize(QSize(22, 22))
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self.setCheckable(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+
+class Reader(QTextBrowser):
+    """Texto para leer, con una explicación mientras está vacío (la de Qt solo enseña la primera línea)."""
+
+    def __init__(self):
+        super().__init__()
+        self.setOpenLinks(False)
+        self.welcome = QLabel(objectName="hint")
+        self.welcome.setWordWrap(True)
+        self.welcome.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        box = QVBoxLayout(self.viewport())
+        box.setContentsMargins(4, 4, 4, 4)
+        box.addWidget(self.welcome, 0, Qt.AlignmentFlag.AlignTop)
+        self.textChanged.connect(lambda: self.welcome.setVisible(self.document().isEmpty()))
 
 
 class WindowButton(QPushButton):

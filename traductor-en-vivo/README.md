@@ -1,6 +1,6 @@
 # Traductor en vivo (inglés ↔ español)
 
-Muestra subtítulos en español mientras alguien habla en inglés, y traduce conversaciones en los dos sentidos. Es gratis y el audio **no sale de tu PC**.
+Muestra subtítulos y habla en español mientras alguien habla en inglés, o al revés, y traduce conversaciones en los dos sentidos. Es gratis y el audio **no sale de tu PC**.
 
 ## Abrir la app
 
@@ -16,29 +16,31 @@ La primera vez que pulses Iniciar descarga los modelos (unos 800 MB). Después f
 
 ## Uso
 
-1. **Escuchar:** pulsa el botón de lo que quieres traducir. Cada uno recuerda su propio aparato.
-   - **Micrófono:** conversaciones en persona.
-   - **Audio del sistema:** lo que suena en tu PC (Zoom, Meet, Teams, YouTube). Elige el aparato por el que suena el vídeo.
-2. **Oír la traducción por:** elige tus audífonos, u otra salida, para escuchar la voz en español. Pulsa **Probar** para comprobar que se oye. Con «Sin voz» solo hay subtítulos.
-3. Pulsa **Iniciar** o **Ctrl+Alt+P**, que funciona desde cualquier programa.
+1. **Qué quieres traducir:** pulsa uno de los tres botones.
+   - **Micrófono:** alguien habla cerca de ti.
+   - **Vídeos:** lo que suena en tu PC (YouTube, Zoom, Meet, Teams). El vídeo puede estar en cualquier ventana: la app escucha el sonido, no la imagen.
+   - **Conversación:** dos personas, una en español y otra en inglés.
+2. **Idioma de la traducción:** «Oír en español» traduce del inglés. «Oír en inglés» traduce del español; la primera vez descarga otro modelo (unos 150 MB).
+3. **La voz suena por:** elige tus audífonos u otra salida y pulsa **Probar**. «Automático» usa la salida de Windows. Con «Sin voz» solo hay subtítulos.
+4. Pulsa **Iniciar** o **Ctrl+Alt+P**, que funciona desde cualquier programa.
 
 **Para que no se crucen las voces**, el vídeo debe sonar por un aparato (la bocina) y la traducción por otro (los audífonos). Si usas el mismo, la app deja de escuchar mientras habla la voz.
 
-Con audífonos Bluetooth, evita usar también su micrófono: Windows cambia de modo y puede cortar el sonido.
+Con audífonos Bluetooth, evita usar también su micrófono: Windows cambia de modo y puede cortar el sonido. Si se desconectan y la salida es «Automático», la app se pausa para que nadie más oiga la voz.
 
-Texto **naranja**: provisional, puede cambiar. Texto **negro**: frase terminada. Las barras muestran si entra y sale sonido.
+Texto **naranja**: provisional, puede cambiar. Texto **negro**: frase terminada. **Haz clic en una frase** para volver a oírla, o clic derecho para copiarla. Las barras muestran si entra y sale sonido.
 
 Puedes subir a releer sin que el texto se mueva. **Ir a lo último** vuelve al final.
 
-Arriba a la derecha puedes **minimizar, maximizar o cerrar**. Minimizada, la app sigue traduciendo. También puedes agrandarla desde cualquier borde o con doble clic en la barra naranja. Abajo se ve el retraso.
+**Ocultar ajustes** deja solo los subtítulos, para ponerlos encima de un vídeo. Puedes minimizar, maximizar o cerrar arriba a la derecha, y agrandar la ventana desde cualquier borde. Minimizada, sigue traduciendo.
 
-### Conversación (español ↔ inglés)
+### Conversación
 
-1. Pulsa **Conversación**, arriba. La primera vez descarga otro modelo (unos 150 MB).
-2. En **Oír el español por**, elige tus audífonos. En **Oír el inglés por**, elige la bocina, para que te oiga la otra persona.
-3. Pulsa **Iniciar** y hablen **por turnos**, con una pausa corta entre uno y otro.
+Pulsa **Conversación**, luego **Iniciar**, y hablen **por turnos**, con una pausa corta entre uno y otro. Tú oyes la traducción por la salida elegida y la otra persona, por la bocina de la PC. Para cambiar esa bocina: Opciones → Bocina para la otra persona.
 
-La app reconoce sola el idioma. Lo que dices en español sale a la derecha. Con frases de menos de 2 segundos puede confundirse de idioma. Usa el micrófono de la computadora, no el de los audífonos Bluetooth. Mientras suena el inglés por la bocina, la app no escucha.
+**Vista para dos** parte la ventana en dos: cada persona lee en su idioma.
+
+La app reconoce sola el idioma. Con frases de menos de 2 segundos puede confundirse. Usa el micrófono de la computadora, no el de los audífonos Bluetooth. Mientras suena la voz, la app no escucha.
 
 Solo funciona con el micrófono: en una llamada, la otra persona no oye la traducción.
 
@@ -49,8 +51,13 @@ Solo funciona con el micrófono: en una llamada, la otra persona no oye la tradu
 | Mostrar el texto original | Quita o pone el texto pequeño |
 | Guardar la conversación en .txt | Viene apagado. Crea un archivo en `Documentos\Traductor en vivo` |
 | No escuchar mientras habla la voz | Evita que la app se traduzca a sí misma. **Mientras habla la voz se pierde lo que diga la otra persona** |
+| Bajar el vídeo mientras habla la voz | Baja los demás programas y luego los deja como estaban |
 | Precisión | Rápido, Equilibrado o Preciso |
 | Velocidad de la voz | Pausada, Normal o Rápida. Si se atrasa, acelera un poco y vuelve sola a su ritmo |
+| Voz en español / Voz en inglés | Elige entre las voces de Windows. Al elegir una, oyes una muestra |
+| Bocina para la otra persona | Por dónde oye la otra persona en una conversación |
+| Instalar más voces | Abre los ajustes de voz de Windows |
+| Copiar, Guardar una copia, Borrar | Para la conversación que ves en pantalla |
 
 **Privacidad:** pide permiso antes de guardar conversaciones de otras personas y no lo uses con datos de clientes.
 
@@ -61,10 +68,10 @@ Solo funciona con el micrófono: en una llamada, la otra persona no oye la tradu
 | Problema | Solución |
 |---|---|
 | No abre el micrófono | Configuración → Privacidad y seguridad → Micrófono → permite las aplicaciones de escritorio |
-| El audio del sistema no muestra nada | Elige el dispositivo por el que estás escuchando |
+| «Vídeos» no muestra nada | Pulsa **Iniciar** y pon a sonar el vídeo. La app busca sola por dónde suena; si no lo encuentra, elígelo en «El vídeo suena por» |
 | No aparece un aparato recién conectado | Opciones → Buscar dispositivos de nuevo |
-| No oigo la voz | Elige tus audífonos en «Oír la traducción por» y pulsa Probar. Si aparecen dos veces, prueba la otra |
-| No hay voz en español o en inglés | Configuración → Hora e idioma → Voz → Agregar voces → el idioma que falta |
+| No oigo la voz | Elige tus audífonos en «La voz suena por» y pulsa Probar. Si aparecen dos veces, prueba la otra |
+| No hay voz en español o en inglés | Opciones → Instalar más voces → Agregar voces → el idioma que falta |
 | La voz se salta una frase | Hablan más rápido de lo que la voz puede decir. El texto sale completo |
 | El retraso pasa de 3 segundos | Conecta el cargador, cierra programas o elige Precisión → Rápido |
 | La app se cierra sola | Opciones → Abrir la carpeta del registro de errores, y envía `errores.txt` |

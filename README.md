@@ -1,6 +1,6 @@
 # Traductor en vivo
 
-Traduce en vivo del inglés al español, con subtítulos y voz. También traduce conversaciones en los dos sentidos y, en Android, del español al inglés. Es gratis y funciona dentro de tu aparato: el sonido **no se envía a ningún servidor**.
+Traduce en vivo del inglés al español, con subtítulos y voz. También traduce del español al inglés y conversaciones en los dos sentidos. Es gratis y funciona dentro de tu aparato: el sonido **no se envía a ningún servidor**.
 
 | Versión | Qué traduce | Instrucciones |
 |---|---|---|

@@ -8,6 +8,10 @@ DATA_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "shar
 CONFIG_PATH = DATA_DIR / "config.json"
 
 
+def other(language: str) -> str:
+    return "en" if language == "es" else "es"
+
+
 @dataclass
 class Config:
     whisper_model: str = "base.en"
@@ -15,20 +19,28 @@ class Config:
     whisper_threads: int = 2
     nllb_threads: int = 2
     font_size: int = 26
+    language: str = "es"  # idioma en el que quieres oír y leer la traducción
     source: str = "mic"  # "mic" o "system"
     conversation: bool = False  # dos sentidos por el micrófono: inglés ↔ español
     mic_device: str = ""  # vacío = predeterminado de Windows
     system_device: str = ""
     show_english: bool = True
     keep_transcript: bool = False  # apagado: guardar lo que dicen otros requiere su permiso
-    speak: bool = False
+    speak: bool = True
     voice_speed: int = 2  # de -10 a 10
     voice_output: str = ""  # vacío = salida predeterminada de Windows
-    speak_english: bool = True  # en una conversación, la otra persona oye el inglés
-    english_output: str = ""
+    other_output: str = ""  # en una conversación, por dónde oye la otra persona; vacío = la bocina
+    spanish_voice: str = ""  # vacío = la primera que tenga Windows
+    english_voice: str = ""
     mute_while_speaking: bool = True
+    lower_video: bool = True  # baja el vídeo mientras habla la voz
     window_width: int = 900
-    window_height: int = 460
+    window_height: int = 560
+
+    @property
+    def heard(self) -> tuple[str, ...]:
+        """Idiomas que se van a hablar: en una conversación, los dos; si no, el contrario del que quieres oír."""
+        return ("en", "es") if self.conversation else (other(self.language),)
 
 
 def load_config(path: Path = CONFIG_PATH) -> Config:
@@ -39,7 +51,10 @@ def load_config(path: Path = CONFIG_PATH) -> Config:
     except (OSError, ValueError, AttributeError):
         return Config()
     types = {f.name: type(f.default) for f in fields(Config)}
-    return Config(**{k: v for k, v in items if type(v) is types.get(k)})
+    config = Config(**{k: v for k, v in items if type(v) is types.get(k)})
+    if config.language not in ("es", "en"):
+        config.language = "es"
+    return config
 
 
 def save_config(config: Config, path: Path = CONFIG_PATH) -> None:

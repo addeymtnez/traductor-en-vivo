@@ -62,13 +62,10 @@ class LocalEngine(TranslationEngine):
     # --- hilos internos ---
 
     def _load(self) -> None:
-        from .models import NllbTranslator, WhisperTranscriber
+        from .models import NllbTranslator, WhisperTranscriber, whisper_name
 
         self.on_event(Status("Cargando modelos… La primera vez se descargan de internet y puede tardar."))
-        model, languages = self._config.whisper_model, ("en",)
-        if self._config.conversation:
-            model, languages = model.removesuffix(".en"), ("en", "es")
-        self._asr = WhisperTranscriber(model, self._config.whisper_threads, languages)
+        self._asr = WhisperTranscriber(whisper_name(self._config), self._config.whisper_threads, self._config.heard)
         self._translator = NllbTranslator(self._config.nllb_model, self._config.nllb_threads)
 
     def _run_asr(self) -> None:

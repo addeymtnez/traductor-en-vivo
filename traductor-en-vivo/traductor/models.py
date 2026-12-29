@@ -3,9 +3,25 @@ import re
 
 import numpy as np
 
+from .config import Config
 from .phrases import lookup
 from .segmenter import RATE, Word, ends_sentence
 from .speech import without_fillers
+
+
+def whisper_name(config: Config) -> str:
+    """El modelo que solo sabe inglés acierta más, pero no sirve si alguien va a hablar en español."""
+    return config.whisper_model if config.heard == ("en",) else config.whisper_model.removesuffix(".en")
+
+
+def missing_megabytes(config: Config) -> int:
+    """Lo que falta por descargar para empezar, más o menos."""
+    from huggingface_hub import try_to_load_from_cache
+
+    whisper = whisper_name(config)
+    sizes = {f"Systran/faster-whisper-{whisper}": {"tiny": 78, "base": 148, "small": 486}.get(whisper.removesuffix(".en"), 1500),
+             config.nllb_model: 630}
+    return sum(size for repo, size in sizes.items() if not isinstance(try_to_load_from_cache(repo, "model.bin"), str))
 
 
 class WhisperTranscriber:

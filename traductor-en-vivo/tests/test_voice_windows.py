@@ -14,14 +14,16 @@ import numpy as np
 from traductor.voice import RATE, Voice
 errors, audio = [], []
 voice = Voice(lambda turn, pcm, _l: audio.append(np.frombuffer(pcm, np.int16)), lambda m, _l: errors.append(m))
-for speed in (2, 3, 4):
-    voice.say("Hello, this is a test of the voice", sys.argv[1], speed)
+names = voice.voices(sys.argv[1])
+print("voces", names)
+for speed, name in ((2, ""), (3, "ya no instalada"), (4, names[0] if names else "")):
+    voice.say("Hello, this is a test of the voice", sys.argv[1], speed, name)
     time.sleep(2)
 gc.collect()
 voice.close()
 time.sleep(1)
 print("segundos", [round(len(a) / RATE, 1) for a in audio], "volumen", [int(abs(a).max()) for a in audio], errors)
-ok = len(audio) == 3 and all(len(a) > RATE and a.max() > 1000 for a in audio)
+ok = names and len(audio) == 3 and all(len(a) > RATE and a.max() > 1000 for a in audio)
 ok = ok and len(audio[2]) < len(audio[0])  # cada paso habla algo más rápido
 print("GENERA" if ok else "SIN VOZ" if errors else "MAL")
 """

@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtCore import QStandardPaths
+from PySide6.QtNetwork import QNetworkInformation
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from traductor.config import DATA_DIR, load_config, save_config
@@ -43,14 +44,27 @@ def make_window():
     from traductor.audio import AudioInputs
     from traductor.engine_local import LocalEngine
     from traductor.player import Player
+    from traductor.quieter import Quieter, windows_playing
     from traductor.transcript import Transcript
     from traductor.voice import Voice
     from traductor.window import SubtitleWindow
 
     documents = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
     return SubtitleWindow(
-        LocalEngine, AudioInputs(), Voice, Player(), Transcript(documents / "Traductor en vivo"), load_config(), save_config
+        LocalEngine, AudioInputs(), Voice, Player(), Transcript(documents / "Traductor en vivo"), load_config(), save_config,
+        Quieter(DATA_DIR / "volumen.json"), metered_download, windows_playing,
     )
+
+
+def metered_download(config) -> int:
+    """MB por descargar, solo si Windows dice que la conexión tiene los datos limitados."""
+    if not QNetworkInformation.loadBackendByFeatures(QNetworkInformation.Feature.Metered):
+        return 0
+    if not QNetworkInformation.instance().isMetered():
+        return 0
+    from traductor.models import missing_megabytes
+
+    return missing_megabytes(config)
 
 
 def self_test(report_path: str) -> int:
@@ -58,7 +72,7 @@ def self_test(report_path: str) -> int:
     import numpy as np
 
     from traductor.audio import Resampler
-    from traductor.models import NllbTranslator, WhisperTranscriber
+    from traductor.models import NllbTranslator, WhisperTranscriber, whisper_name
 
     lines = []
     try:
@@ -67,7 +81,13 @@ def self_test(report_path: str) -> int:
         window.show()
         lines.append(f"ventana: ok ({window.status.text()})")
         audio = Resampler(48000, 2, 16000).convert(np.zeros(96000 * 2, np.int16).tobytes())
-        whisper = WhisperTranscriber(config.whisper_model, config.whisper_threads)
+        lines.append(f"conexión: ok ({metered_download(config)} MB pendientes con datos limitados)")
+        if sys.platform == "win32":
+            from traductor.quieter import windows_mixer, windows_playing
+
+            lines.append(f"volumen: ok ({len(windows_mixer()())} programas con sonido, {windows_playing()})")
+            lines.append(f"voces: {window._voice.voices('es')} {window._voice.voices('en')}")
+        whisper = WhisperTranscriber(whisper_name(config), config.whisper_threads, config.heard)
         whisper.detect_speech(audio)
         whisper.transcribe(audio)
         lines.append("whisper: ok")

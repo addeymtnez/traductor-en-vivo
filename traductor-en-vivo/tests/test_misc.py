@@ -1,5 +1,5 @@
 from traductor.config import Config, load_config, save_config
-from traductor.models import tidy
+from traductor.models import tidy, whisper_name
 from traductor.phrases import TABLES, lookup
 from traductor.transcript import Transcript
 from traductor.voice import LANGUAGES, is_language
@@ -15,6 +15,18 @@ def test_config_round_trip_and_bad_files(tmp_path):
     assert load_config(path) == Config(source="system")
     path.write_text("{roto")
     assert load_config(path) == Config()
+
+
+def test_languages_that_will_be_spoken():
+    assert Config().heard == ("en",) and whisper_name(Config()) == "base.en"  # lo de siempre no cambia
+    assert Config(language="en").heard == ("es",) and whisper_name(Config(language="en")) == "base"
+    assert Config(conversation=True).heard == ("en", "es") and whisper_name(Config(conversation=True)) == "base"
+
+
+def test_old_settings_keep_working(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"speak": false, "voice_output": "Buds", "speak_english": true, "english_output": "x", "language": "fr"}')
+    assert load_config(path) == Config(speak=False, voice_output="Buds")
 
 
 def test_spanish_voices():

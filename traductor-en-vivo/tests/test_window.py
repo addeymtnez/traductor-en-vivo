@@ -1,17 +1,18 @@
 import os
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QObject, QUrl, Signal
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QToolButton, QWidget
 
 from traductor.audio import MIC, SYSTEM, AudioError, Device
 from traductor.config import Config
 from traductor.engine_base import Status, Subtitle
 from traductor.transcript import Transcript
-from traductor.window import PRIVACY, TEST_PHRASES, SubtitleWindow
+from traductor.window import PRIVACY, SAME_DEVICE, TALK, TEST_PHRASES, WAIT, SubtitleWindow
 
 
 class FakeInputs:
@@ -37,7 +38,7 @@ class FakeEngine:
 
     def __init__(self, emit, config):
         self.emit, self.model, self.calls, self.audio = emit, config.whisper_model, [], []
-        self.conversation = config.conversation
+        self.heard = config.heard
     def push_audio(self, s): self.audio.append(s)
     def start(self): self.calls.append("start")
     def pause(self): self.calls.append("pause")
@@ -48,9 +49,10 @@ class FakeVoice:
     """Genera un sonido por frase, igual que la voz real pero al instante."""
 
     def __init__(self, on_audio, on_error): self.on_audio, self.on_error, self.turn = on_audio, on_error, 0
-    def say(self, text, language="es", speed=2):
-        self.last_speed = speed
+    def say(self, text, language="es", speed=2, name=""):
+        self.last_speed, self.last_name = speed, name
         self.on_audio(self.turn, text.encode(), language)
+    def voices(self, language): return ["Helena", "Sabina"] if language == "es" else ["Zira"]
     def silence(self): self.turn += 1
     def close(self): pass
 
@@ -75,16 +77,26 @@ class FakePlayer(QObject):
 OUTPUTS = ["Altavoces", "Auriculares (Bluetooth)"]
 
 
-def choose_output(w, text, language="es"):
-    box = w.output_boxes[language]
+def choose(box, text):
+    assert box.findText(text) >= 0, text
     box.setCurrentIndex(box.findText(text))
     box.activated.emit(box.currentIndex())
+
+
+def choose_output(w, text): choose(w.output_box, text)
+
+
+class FakeQuieter:
+    low = closed = False
+    def set(self, low): self.low = low
+    def close(self): self.closed = True
 
 
 @pytest.fixture
 def win(tmp_path):
     QApplication.instance() or QApplication([])
-    w = SubtitleWindow(FakeEngine, FakeInputs(), FakeVoice, FakePlayer(), Transcript(tmp_path), Config(keep_transcript=True))
+    w = SubtitleWindow(FakeEngine, FakeInputs(), FakeVoice, FakePlayer(), Transcript(tmp_path),
+                       Config(keep_transcript=True, speak=False), quieter=FakeQuieter())
     yield w
     w.close()
 
@@ -132,14 +144,14 @@ def test_reconnects_when_device_returns(win):
 
 def test_change_source_keeps_listening(win):
     win.toggle()
-    win.source_buttons[SYSTEM].click()
+    win.mode_buttons[SYSTEM].click()
     assert win._running and win._current.kind == SYSTEM and win._config.source == SYSTEM
 
 
 def test_no_devices_disables_start(win):
     win._inputs.available[SYSTEM] = []
     win._load_devices()
-    win.source_buttons[SYSTEM].click()
+    win.mode_buttons[SYSTEM].click()
     assert not win.toggle_button.isEnabled()
     win.hotkey_pressed.emit()
     assert not win._running
@@ -170,17 +182,17 @@ def test_hide_english(win):
 def test_voice_speaks_finals_only_when_enabled(win):
     win.toggle()
     final(win)
-    choose_output(win, "Predeterminada de Windows")
+    choose_output(win, "Automático")
     win._engine.emit(Subtitle(1, "a", "parcial", False, 1.0))
     final(win, "bye", "adiós")
     assert win._player.played == [("adiós", "")]
     win._voice.on_error("sin voz", "es")
     assert not win._config.speak and win.status.text() == "sin voz"
-    assert win.output_boxes["es"].currentData() is None
+    assert win.output_box.currentData() is None
 
 
 def test_app_does_not_hear_its_own_voice(win):
-    win.source_buttons[SYSTEM].click()
+    win.mode_buttons[SYSTEM].click()
     win.toggle()
     sound = np.ones(10, np.float32)
     heard = lambda: (win._inputs.on_audio(sound), win._engine.audio[-1].any())[1]
@@ -205,15 +217,15 @@ def test_change_model_ignores_old_engine(win):
 
 
 def test_switching_output_never_interrupts_listening(win):
-    win.source_buttons[SYSTEM].click()
+    win.mode_buttons[SYSTEM].click()
     win.toggle()
-    for name in ("Auriculares (Bluetooth)", "Altavoces", "Predeterminada de Windows", "Auriculares (Bluetooth)"):
+    for name in ("Auriculares (Bluetooth)", "Altavoces", "Automático", "Auriculares (Bluetooth)"):
         choose_output(win, name)
         final(win)
     assert win._running and win._engine.calls == ["start"]
     assert [o for _t, o in win._player.played] == ["Auriculares (Bluetooth)", "Altavoces", "", "Auriculares (Bluetooth)"]
     win._load_outputs()
-    assert win.output_boxes["es"].currentText() == "Auriculares (Bluetooth)"
+    assert win.output_box.currentText() == "Auriculares (Bluetooth)"
     choose_output(win, "Sin voz (solo subtítulos)")
     final(win)
     assert len(win._player.played) == 4
@@ -232,9 +244,9 @@ def test_microphone_keeps_listening_when_voice_uses_headphones(win):
 
 
 def test_voice_test_button(win):
-    assert not win.test_buttons["es"].isEnabled()
+    assert not win.test_button.isEnabled()
     choose_output(win, "Auriculares (Bluetooth)")
-    win.test_buttons["es"].click()  # funciona aunque no se esté traduciendo
+    win.test_button.click()  # funciona aunque no se esté traduciendo
     assert win._player.played == [(TEST_PHRASES["es"], "Auriculares (Bluetooth)")]
 
 
@@ -255,7 +267,7 @@ def test_controls_can_be_hidden(win):
 
 
 def test_warns_when_input_and_output_are_the_same(win):
-    win.source_buttons[SYSTEM].click()
+    win.mode_buttons[SYSTEM].click()
     win.toggle()
     choose_output(win, "Altavoces")
     final(win)
@@ -266,13 +278,7 @@ def test_disconnected_output_is_remembered(win):
     choose_output(win, "Auriculares (Bluetooth)")
     win._player.names = ["Altavoces"]
     win._player.outputs_changed.emit()
-    assert win.output_boxes["es"].currentText() == "Auriculares (Bluetooth)"
-
-
-def choose_input(w, kind, text):
-    box = w.device_boxes[kind]
-    box.setCurrentIndex(box.findText(text))
-    box.activated.emit(box.currentIndex())
+    assert win.output_box.currentText() == "Auriculares (Bluetooth)"
 
 
 def test_each_source_keeps_its_own_device(win):
@@ -281,17 +287,17 @@ def test_each_source_keeps_its_own_device(win):
         SYSTEM: [Device(5, "Altavoces", 2, 48000, SYSTEM), Device(6, "HDMI", 2, 48000, SYSTEM)],
     }
     win._load_devices()
-    choose_input(win, MIC, "Mic USB")
+    choose(win.input_box, "Mic USB")
     win.toggle()
-    choose_input(win, SYSTEM, "HDMI")  # la fuente que no se usa: no corta nada
     assert win._engine.calls == ["start"] and win._current.name == "Mic USB"
-    win.source_buttons[SYSTEM].click()
+    win.mode_buttons[SYSTEM].click()
+    choose(win.input_box, "HDMI")
     assert win._running and win._current.name == "HDMI"
-    win.source_buttons[MIC].click()
+    win.mode_buttons[MIC].click()
     assert win._running and win._current.name == "Mic USB"
     win.toggle()
-    win.device_boxes[MIC].opening.emit()
-    assert win.device_boxes[MIC].currentText() == "Mic USB"
+    win.input_box.opening.emit()
+    assert win.input_box.currentText() == "Mic USB"
     assert (win._config.mic_device, win._config.system_device) == ("Mic USB", "HDMI")
 
 
@@ -311,32 +317,234 @@ def test_minimize_maximize_and_restore(win):
     assert win.isMinimized() and win._running  # minimizada sigue traduciendo
 
 
-def test_conversation_speaks_each_language_on_its_own_output(win):
+def test_conversation_uses_headphones_for_you_and_the_speaker_for_the_other(win):
     win.show()
-    win.source_buttons[SYSTEM].click()
+    win.mode_buttons[SYSTEM].click()
     win.toggle()
     old = win._engine
-    win.conversation_button.click()
-    assert win._engine is not old and win._engine.conversation and win._running and win._current.kind == MIC
-    assert win.cards[SYSTEM].isHidden() and win.output_cards["en"].isVisible()
-    choose_output(win, "Auriculares (Bluetooth)", "es")
-    choose_output(win, "Altavoces", "en")
+    win.mode_buttons[TALK].click()
+    assert win._engine is not old and win._engine.heard == ("en", "es") and win._running and win._current.kind == MIC
+    assert win.face_button.isVisible()
+    choose_output(win, "Auriculares (Bluetooth)")
+    assert "inglés por «Altavoces»" in win.hint.text()
     final(win, "How are you?", "¿Cómo estás?")
     win._engine.emit(Subtitle(1, "Fine, thanks.", "Bien, gracias.", True, 1.0, "es"))
     assert win._player.played == [("¿Cómo estás?", "Auriculares (Bluetooth)"), ("Fine, thanks.", "Altavoces")]
     win._player.speaking = True  # el inglés suena por el altavoz: el micrófono no debe oírlo
     win._inputs.on_audio(np.ones(5, np.float32))
     assert not win._engine.audio[-1].any()
-    win.conversation_button.click()
-    assert win._running and win._current.kind == SYSTEM and win.output_cards["en"].isHidden()
-    assert not win._engine.conversation
+    win._update_meters()
+    assert win.status.text() == WAIT
+    win._player.speaking = False
+    win._update_meters()
+    assert win.status.text() != WAIT
+    win._player.names.append("HDMI")
+    win._load_outputs()
+    win._choose_other("HDMI")
+    win._engine.emit(Subtitle(2, "Bye.", "Adiós.", True, 1.0, "es"))
+    assert win._player.played[-1] == ("Bye.", "HDMI")
+    choose_output(win, "Sin voz (solo subtítulos)")
+    win._engine.emit(Subtitle(3, "Bye.", "Adiós.", True, 1.0, "es"))
+    assert len(win._player.played) == 3
+    win.mode_buttons[SYSTEM].click()
+    assert win._running and win._current.kind == SYSTEM and win.face_button.isHidden()
+    assert win._engine.heard == ("en",)
 
 
-def test_missing_english_voice_keeps_spanish(win):
-    win.conversation_button.click()
-    choose_output(win, "Altavoces", "es")
+def test_missing_voice_for_the_other_person_keeps_yours(win):
+    win.mode_buttons[TALK].click()
+    choose_output(win, "Altavoces")
     win._voice.on_error("no hay inglés", "en")
-    assert win._config.speak and not win._config.speak_english and win.status.text() == "no hay inglés"
+    assert win._config.speak and win.status.text() == "no hay inglés"
+
+
+def test_choosing_english_translates_from_spanish(win):
+    choose_output(win, "Auriculares (Bluetooth)")
+    win.toggle()
+    choose(win.language_box, "Oír en inglés")
+    assert win._running and win._engine.heard == ("es",) and "español" in win.hint.text()
+    win._engine.emit(Subtitle(0, "I need a doctor.", "Necesito un médico.", True, 1.0, "es"))
+    assert win._player.played == [("I need a doctor.", "Auriculares (Bluetooth)")]
+    assert 'align="right"' not in win.text.toHtml()
+    win.test_button.click()
+    assert win._player.played[-1][0] == TEST_PHRASES["en"]
+    win.toggle()
+    assert win.status.text() == "En pausa."
+    choose(win.language_box, "Oír en español")
+    assert win._engine.heard == ("en",) and win.status.text() == "Pulsa Iniciar para traducir del inglés al español."
+
+
+def test_video_is_lowered_only_while_the_voice_speaks(win):
+    win.mode_buttons[SYSTEM].click()
+    choose_output(win, "Auriculares (Bluetooth)")
+    win.toggle()
+    states = []
+    for win._player.speaking in (False, True, False, True):
+        win._update_meters()
+        states.append(win._quieter.low)
+    win.actions_by_option["lower_video"].setChecked(False)
+    win._update_meters()
+    states.append(win._quieter.low)
+    win.actions_by_option["lower_video"].setChecked(True)
+    win.mode_buttons[MIC].click()
+    win._update_meters()
+    assert [*states, win._quieter.low] == [False, True, False, True, False, False]
+    win.close()
+    assert win._quieter.closed
+
+
+def test_pauses_when_the_automatic_headphones_disconnect(win):
+    win._player.names = ["Auriculares (Bluetooth)", "Altavoces"]
+    win._load_outputs()
+    choose_output(win, "Automático")
+    win.toggle()
+    win._player.names = ["Auriculares (Bluetooth)", "Altavoces", "HDMI"]
+    win._player.outputs_changed.emit()
+    assert win._running
+    win._player.names = ["Altavoces"]
+    win._player.outputs_changed.emit()
+    assert not win._running and "audífonos" in win.status.text()
+
+
+def test_phrases_can_be_repeated_copied_and_cleared(win, monkeypatch):
+    final(win, "Hello.", "Hola.")
+    win._engine.emit(Subtitle(1, "Bye.", "Adiós.", True, 1.0, "es"))
+    win._engine.emit(Subtitle(2, "not yet", "aún no", False, 1.0))
+    win.text.anchorClicked.emit(QUrl("0"))
+    assert not win._player.played and "Elige una salida" in win.status.text()
+    choose_output(win, "Altavoces")
+    win.text.anchorClicked.emit(QUrl("0"))
+    win.text.anchorClicked.emit(QUrl("1"))
+    assert [t for t, _o in win._player.played] == ["Hola.", "Bye."]
+    assert win.text.toHtml().count("<a href") == 2  # la frase a medias no se puede tocar
+    win._copy_all()
+    assert QApplication.clipboard().text() == "Hello.\nHola.\n\nAdiós.\nBye."
+    monkeypatch.setattr(win, "_ask", lambda *_a: False)
+    win._clear()
+    assert win._finals
+    monkeypatch.setattr(win, "_ask", lambda *_a: True)
+    win._clear()
+    assert not win._finals and not win.text.toPlainText()
+
+
+def test_voice_can_be_chosen_and_is_heard(win):
+    choose_output(win, "Altavoces")
+    win.voice_menus["es"].aboutToShow.emit()
+    actions = {a.text(): a for a in win.voice_menus["es"].actions()}
+    assert list(actions) == ["Predeterminada", "Helena", "Sabina"] and actions["Predeterminada"].isChecked()
+    actions["Sabina"].trigger()
+    assert win._config.spanish_voice == "Sabina" and win._voice.last_name == "Sabina"
+    assert win._player.played == [(TEST_PHRASES["es"], "Altavoces")]
+
+
+def test_same_device_warning_goes_away_when_solved(win):
+    choose_output(win, "Altavoces")
+    win.mode_buttons[SYSTEM].click()
+    win._inputs.available[SYSTEM] = [Device(5, "Altavoces", 2, 48000, SYSTEM)]
+    win._load_devices()
+    win.toggle()
+    win._warn_same_device()
+    assert win.status.text() == SAME_DEVICE
+    choose_output(win, "Auriculares (Bluetooth)")
+    assert win.status.text() == "Escuchando…"
+
+
+def test_welcome_shows_every_step_only_while_empty(win):
+    win.show()
+    assert win.text.welcome.isVisible() and "3. Pulsa Iniciar." in win.text.welcome.text()
+    final(win, "Hello.", "Hola.")
+    assert not win.text.welcome.isVisible()
+    win._finals = []
+    win._render()
+    assert win.text.welcome.isVisible()
+
+
+def test_videos_follow_the_device_that_is_sounding(win):
+    speakers, buds = (Device(i, n, 2, 48000, SYSTEM) for i, n in ((5, "Altavoces"), (6, "Auriculares (OnePlus)")))
+    win._inputs.available[SYSTEM] = [speakers]
+    win._inputs.refresh = lambda: win._inputs.available.update({SYSTEM: [speakers, buds]})  # recién conectado
+    win.mode_buttons[SYSTEM].click()
+    assert "pon a sonar el vídeo" in win.status.text()
+    win.toggle()
+    win._playing = lambda: ["Auriculares (OnePlus)"]
+    win._check_device()
+    assert win._current == speakers  # aún no lleva callado bastante
+    win._sound_at -= 3
+    win._check_device()
+    assert win._running and win._current == buds and win.input_box.currentText() == buds.name
+    assert win._config.system_device == buds.name and "Ya lo escucho" in win.status.text()
+    win._inputs.on_audio(np.full(9, 0.2, np.float32))
+    win._playing = lambda: ["Altavoces"]  # suena un aviso en otro aparato, pero el vídeo se oye
+    win._check_device()
+    assert win._current == buds
+
+
+def test_unknown_sounding_device_is_searched_only_once(win):
+    refreshes = []
+    win._inputs.refresh = lambda: refreshes.append(1)
+    win._playing = lambda: ["Otro aparato"]
+    win.mode_buttons[SYSTEM].click()
+    win.toggle()
+    win._sound_at -= 11
+    win._check_device()
+    win._check_device()
+    assert refreshes == [1] and win._running and "No llega sonido" in win.status.text()
+
+
+def test_videos_tell_when_nothing_is_sounding(win):
+    win.mode_buttons[SYSTEM].click()
+    win.toggle()
+    win._sound_at -= 11
+    win._check_device()
+    assert "No llega sonido" in win.status.text() and win._running
+    win._show_status("Escuchando…")
+    win._check_device()  # se dice una sola vez por silencio
+    assert win.status.text() == "Escuchando…"
+
+
+def test_view_for_two(win):
+    win.show()
+    win.mode_buttons[TALK].click()
+    win.face_button.click()
+    assert win.faces.isVisible() and win.text.isHidden() and win.controls.isHidden() and win.leave_button.isVisible()
+    final(win, "How are you?", "¿Cómo estás?")
+    theirs, mine = win.face_texts
+    assert theirs.toPlainText() == "How are you?" and mine.toPlainText() == "¿Cómo estás?"
+    win.leave_button.click()
+    assert win.text.isVisible() and win.controls.isVisible() and win.faces.isHidden()
+
+
+def test_asks_before_a_big_download_on_limited_data(win, monkeypatch):
+    win._download = lambda _config: 770
+    asked = []
+    monkeypatch.setattr(win, "_ask", lambda title, *_a: asked.append(title) or len(asked) > 1)
+    win.toggle()
+    assert not win._running
+    win.toggle()
+    assert win._running and asked == ["Descargar 770 MB"] * 2
+
+
+def check_nothing_is_cut_off(win, picture=lambda _name: None):
+    for mode in (MIC, SYSTEM, TALK):
+        win.mode_buttons[mode].click()
+        for width, height in ((780, 420), (900, 560), (700, 240)):
+            if win._hidden != (width == 700):
+                win.controls_button.click()
+            win.resize(width, height)
+            QApplication.processEvents()
+            picture(f"{mode}-{width}")
+            for w in win.findChildren(QWidget):
+                if w.isVisible() and isinstance(w, (QPushButton, QToolButton, QLabel)) and w.text():
+                    needed = w.heightForWidth(w.width()) if w.hasHeightForWidth() else w.minimumSizeHint().height()
+                    assert w.height() >= needed, (mode, w.text(), w.height(), needed)
+                    if not (isinstance(w, QLabel) and w.wordWrap()):
+                        assert w.width() >= w.sizeHint().width(), (mode, w.text(), w.width(), w.sizeHint().width())
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="en Windows la pantalla simulada no tiene letras: ver test_window_native")
+def test_no_text_is_cut_off(win):
+    win.show()
+    check_nothing_is_cut_off(win)
 
 
 def test_voice_speed_changes_one_step_at_a_time(win):
@@ -366,7 +574,7 @@ def test_reading_back_is_not_interrupted(win):
     final(win, "x", "otra")
     assert bar.value() == bar.maximum() and win.latest_button.isHidden()
     assert "frase 0" in win.text.toPlainText()
-    win.resize(win.width(), 340)
+    win.resize(win.width(), 440)
     QApplication.processEvents()
     assert bar.value() == bar.maximum()  # al achicar se sigue viendo lo último
 
@@ -380,7 +588,7 @@ def test_saving_is_off_by_default_and_warns(win):
 
 def test_window_size_is_remembered(win):
     win.show()
-    win.resize(790, 400)
+    win.resize(790, 450)
     win.maximize_button.click()
     win.close()
-    assert (win._config.window_width, win._config.window_height) == (790, 400)
+    assert (win._config.window_width, win._config.window_height) == (790, 450)

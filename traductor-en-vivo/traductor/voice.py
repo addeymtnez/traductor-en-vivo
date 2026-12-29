@@ -36,19 +36,39 @@ class Voice:
         self._on_audio = on_audio
         self._on_error = on_error
         self._cond = threading.Condition()
-        self._pending: deque[tuple[str, str, int]] = deque()
+        self._pending: deque[tuple[str, str, int, str]] = deque()
         self._closed = False
         self._thread: threading.Thread | None = None
         self.turn = 0
 
-    def say(self, text: str, language: str = "es", speed: int = 2) -> None:
-        """`speed`: de -10 (muy lenta) a 10 (muy rápida)."""
+    def say(self, text: str, language: str = "es", speed: int = 2, name: str = "") -> None:
+        """`speed`: de -10 (muy lenta) a 10 (muy rápida). `name`: una de `voices`; vacío, la primera del idioma."""
         with self._cond:
-            self._pending.append((text, language, speed))
+            self._pending.append((text, language, speed, name))
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, daemon=True)
                 self._thread.start()
             self._cond.notify_all()
+
+    def voices(self, language: str) -> list[str]:
+        """Voces de ese idioma instaladas en Windows."""
+        found: list[str] = []
+
+        def search():
+            import pythoncom
+
+            pythoncom.CoInitialize()
+            try:
+                found.extend(voice_names(LANGUAGES[language]))
+            except Exception:
+                pass  # sin voces que elegir se usa la automática
+            finally:
+                pythoncom.CoUninitialize()
+
+        thread = threading.Thread(target=search, daemon=True)
+        thread.start()
+        thread.join(5)
+        return list(dict.fromkeys(found))
 
     def silence(self) -> None:
         with self._cond:
@@ -89,13 +109,13 @@ class Voice:
                     self._cond.wait_for(lambda: self._closed or self._pending)
                     if self._closed:
                         return None
-                    (text, language, speed), turn = self._pending.popleft(), self.turn
-                if tokens.get(language) is None:
-                    tokens[language] = self._find_voice(sapi, Dispatch, LANGUAGES[language])
-                if tokens[language] is None:
+                    (text, language, speed, name), turn = self._pending.popleft(), self.turn
+                if tokens.get((language, name)) is None:
+                    tokens[language, name] = find_voice(sapi, Dispatch, LANGUAGES[language], name)
+                if tokens[language, name] is None:
                     self._on_error(NO_VOICE.format(NAMES[language]), language)
                     continue
-                sapi.Voice = tokens[language]
+                sapi.Voice = tokens[language, name]
                 sapi.Rate = speed
                 stream = Dispatch("SAPI.SpMemoryStream")
                 stream.Format.Type = FORMAT_22K_16BIT_MONO
@@ -105,17 +125,34 @@ class Voice:
         except Exception as exc:
             return f"La voz falló: {exc}", language
 
-    def _find_voice(self, sapi, dispatch, language: int):
-        groups = [sapi.GetVoices()]
-        try:
-            category = dispatch("SAPI.SpObjectTokenCategory")
-            category.SetId(ONECORE, False)
-            groups.append(category.EnumerateTokens())
-        except Exception:
-            pass  # este Windows no tiene voces OneCore
-        for group in groups:
-            for i in range(group.Count):
-                token = group.Item(i)
-                if is_language(token.GetAttribute("Language"), language):
-                    return token
-        return None
+
+def installed(sapi, dispatch, language: int):
+    """Las voces clásicas primero y después las modernas (OneCore)."""
+    groups = [sapi.GetVoices()]
+    try:
+        category = dispatch("SAPI.SpObjectTokenCategory")
+        category.SetId(ONECORE, False)
+        groups.append(category.EnumerateTokens())
+    except Exception:
+        pass  # este Windows no tiene voces OneCore
+    for group in groups:
+        for i in range(group.Count):
+            token = group.Item(i)
+            if is_language(token.GetAttribute("Language"), language):
+                yield token
+
+
+def find_voice(sapi, dispatch, language: int, name: str = ""):
+    """La voz elegida; si no hay elegida o ya no está instalada, la primera de ese idioma."""
+    first = None
+    for token in installed(sapi, dispatch, language):
+        if not name or token.GetDescription() == name:
+            return token
+        first = first or token
+    return first
+
+
+def voice_names(language: int) -> list[str]:
+    from win32com.client import Dispatch
+
+    return [token.GetDescription() for token in installed(Dispatch("SAPI.SpVoice"), Dispatch, language)]
