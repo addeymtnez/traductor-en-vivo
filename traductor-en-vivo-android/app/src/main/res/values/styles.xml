@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">Traductor en vivo</string>
+    <color name="orange">#D97757</color>
+    <color name="header">#BB5836</color>
+    <color name="dark">#B4522F</color>
+    <style name="Theme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorPrimary">@color/header</item>
+        <item name="android:colorAccent">@color/dark</item>
+        <item name="android:statusBarColor">@color/header</item>
+        <item name="android:navigationBarColor">@android:color/white</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

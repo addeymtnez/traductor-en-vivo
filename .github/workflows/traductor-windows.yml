@@ -1,0 +1,59 @@
+name: Traductor en vivo (Windows)
+
+on:
+  push:
+    paths:
+      - "traductor-en-vivo/**"
+      - ".github/workflows/traductor-windows.yml"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: traductor-en-vivo
+
+jobs:
+  iniciar-bat:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ejecutar iniciar.bat y comprobar que la app queda abierta
+        shell: pwsh
+        run: |
+          $p = Start-Process cmd -ArgumentList '/c', 'iniciar.bat < nul > salida.txt 2>&1' -PassThru -WindowStyle Hidden
+          $venv = "$env:LOCALAPPDATA\TraductorEnVivo\venv"
+          $limite = (Get-Date).AddMinutes(12)
+          while (-not $p.HasExited -and -not (Test-Path "$venv\instalado.txt") -and (Get-Date) -lt $limite) { Start-Sleep 2 }
+          Start-Sleep 25
+          Get-Content salida.txt
+          if ($p.HasExited) { throw "iniciar.bat se cerro con codigo $($p.ExitCode)" }
+          if (-not (Test-Path "$venv\instalado.txt")) { throw "La instalacion no termino" }
+          & "$venv\Scripts\python.exe" app.py --autoprueba informe.txt
+          $codigo = $LASTEXITCODE
+          Get-Content informe.txt -Encoding utf8
+          if ($codigo) { exit $codigo }
+
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller pytest
+      - run: python -m pytest -q
+      - run: pyinstaller --noconfirm --onefile --windowed --name TraductorEnVivo --collect-data faster_whisper app.py
+      - name: Probar el .exe
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\TraductorEnVivo.exe -ArgumentList '--autoprueba', 'informe.txt' -PassThru -Wait
+          Get-Content informe.txt -Encoding utf8
+          if ($p.ExitCode) { throw "El .exe fallo con codigo $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TraductorEnVivo
+          path: traductor-en-vivo/dist/TraductorEnVivo.exe
+          if-no-files-found: error

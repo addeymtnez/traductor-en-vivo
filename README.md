@@ -1,1 +1,23 @@
-# traductor-en-vivo
+# Traductor en vivo
+
+Traduce en vivo del inglés al español, con subtítulos y voz. También traduce conversaciones en los dos sentidos y, en Android, del español al inglés. Es gratis y funciona dentro de tu aparato: el sonido **no se envía a ningún servidor**.
+
+| Versión | Qué traduce | Instrucciones |
+|---|---|---|
+| **Android** (10 o más nuevo) | Lo que oye el micrófono y los vídeos del teléfono, con subtítulos flotantes y modo cara a cara | [Ver](traductor-en-vivo-android/README.md) |
+| **Windows** | Lo que oye el micrófono y lo que suena en la PC (Zoom, Meet, YouTube) | [Ver](traductor-en-vivo/README.md) |
+
+Descarga la app desde **Releases**, en esta página. La primera vez necesita internet para bajar los modelos; después funciona sin conexión.
+
+## Antes de usarlo
+
+- Puede equivocarse. No lo uses para notas clínicas ni para decisiones médicas o legales.
+- Pide permiso antes de traducir o guardar conversaciones de otras personas.
+
+## Licencia
+
+El código de este proyecto es libre, con licencia [MIT](LICENSE). Los modelos se descargan aparte y tienen sus propias licencias, explicadas en las instrucciones de cada versión. Ojo: el modelo de traducción de Windows (NLLB-200, de Meta) es solo para uso **no comercial**.
+
+---
+
+**English:** free, offline live English → Spanish subtitles and voice for Android and Windows, plus two-way conversation. The interface is in Spanish.
