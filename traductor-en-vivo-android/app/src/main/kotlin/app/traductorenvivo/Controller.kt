@@ -70,6 +70,7 @@ class Controller(private val context: Context) : Engine.Listener, Writer.Listene
     private var writtenFrom = "es"
     private var writeTurn = 0
     private var writer: Writer? = null
+    private var photo = false // está abierta la cámara
 
     init {
         devices.watch { gone -> main.post { onDevicesChanged(gone) } }
@@ -94,7 +95,7 @@ class Controller(private val context: Context) : Engine.Listener, Writer.Listene
 
     /** Por dónde se dice cada idioma. En una conversación, la otra persona oye el suyo por el altavoz del teléfono. */
     private fun outputFor(language: String): String? {
-        if (settings.writing) return settings.output ?: "" // aquí la voz solo suena si pulsas «Oír»
+        if (settings.writing || photo) return settings.output ?: "" // aquí la voz solo suena si pulsas «Oír»
         val mine = settings.output ?: return null
         if (!settings.conversation || language == settings.language) return mine
         return devices.speakers().keys.firstOrNull { it == Devices.PHONE_SPEAKER } ?: mine
@@ -331,9 +332,30 @@ class Controller(private val context: Context) : Engine.Listener, Writer.Listene
         ui?.showWritten()
     }
 
-    fun sayWritten() {
+    fun sayWritten() = say(written, other(writtenFrom))
+
+    /** Lee un texto en voz alta; si ya está hablando, calla. */
+    fun say(text: String, language: String) {
         if (player.speaking) return quiet()
-        voice.say(written.take(MAX_SAID), other(writtenFrom), settings.voiceSpeed)
+        voice.say(text.take(MAX_SAID), language, settings.voiceSpeed)
+    }
+
+    // --- cámara ---
+
+    /** Al abrir la cámara se deja de escuchar y se suelta la memoria. */
+    fun openPhoto() {
+        ListenService.close(context)
+        shutdown()
+        quiet()
+        writeTurn = -1
+        writer?.close()
+        writer = null
+        photo = true
+    }
+
+    fun closePhoto() {
+        quiet()
+        photo = false
     }
 
     // --- lo ya traducido ---
@@ -357,7 +379,7 @@ class Controller(private val context: Context) : Engine.Listener, Writer.Listene
 
     // --- avisos del motor y de la voz ---
 
-    private fun quiet() {
+    fun quiet() {
         voice.silence()
         player.stop()
     }

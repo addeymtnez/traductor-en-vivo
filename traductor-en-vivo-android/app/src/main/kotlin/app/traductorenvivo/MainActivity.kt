@@ -15,7 +15,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
-import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -51,6 +50,7 @@ class MainActivity : Activity(), Controller.Ui {
     private lateinit var footer: View
     private lateinit var toolbar: View
     private lateinit var modes: Map<Mode, TextView>
+    private lateinit var cameraButton: TextView
     private lateinit var modeHint: TextView
     private lateinit var controlsButton: TextView
     private lateinit var heard: LevelBar
@@ -76,6 +76,7 @@ class MainActivity : Activity(), Controller.Ui {
     private lateinit var faceButton: TextView
     private var wide = false // en horizontal
     private var built = 0 to 0 // tamaño para el que se construyó la pantalla
+    private val tight get() = built.first < 380 // teléfono estrecho
     private var hidden = false // controles ocultos
     private var following = true // se ve lo último, salvo que subas a releer
     private var small = false // ventanita flotante
@@ -221,20 +222,25 @@ class MainActivity : Activity(), Controller.Ui {
 
     /** Dos pasos: qué se escucha, y cómo se oye la traducción. */
     private fun buildControls(): LinearLayout {
-        modes = Mode.values().associateWith { mode ->
-            button(mode.title, 14f) { withStart { controller.chooseMode(mode) } }.apply {
+        // En un teléfono estrecho, tres botones por fila necesitan la letra un poco menor.
+        val letter = if (tight) 12f else 14f
+        fun choice(title: String, action: () -> Unit) =
+            button(title, letter, action).apply {
                 maxLines = 1
                 setPadding(dp(4), dp(8), dp(4), dp(6))
                 if (wide) setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
                 else centerWithIcon()
             }
-        }
-        // En vertical, dos filas: cuatro botones seguidos quedarían apretados.
+        modes = Mode.values().associateWith { mode -> choice(mode.title) { withStart { controller.chooseMode(mode) } } }
+        cameraButton = choice("Cámara") { startActivity(Intent(this, CameraActivity::class.java)) }
+        val all = with(modes) { listOf(getValue(Mode.MICROPHONE), getValue(Mode.VIDEOS), cameraButton, getValue(Mode.CONVERSATION), getValue(Mode.WRITE)) }
+        // En vertical, dos filas: todos seguidos quedarían apretados.
         val bar = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        modes.values.chunked(if (wide) 4 else 2).forEachIndexed { at, views ->
+        all.chunked(if (wide) 5 else 3).forEachIndexed { at, views ->
             bar.addView(LinearLayout(this).apply {
+                isBaselineAligned = false
                 views.forEachIndexed { i, view ->
-                    addView(view, LinearLayout.LayoutParams(0, dp(if (wide) 64 else 46), 1f).apply { if (i > 0) marginStart = dp(8) })
+                    addView(view, LinearLayout.LayoutParams(0, dp(if (wide) 64 else 46), 1f).apply { if (i > 0) marginStart = dp(if (wide) 6 else 8) })
                 }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (at > 0) topMargin = dp(8) })
         }
@@ -285,7 +291,7 @@ class MainActivity : Activity(), Controller.Ui {
             orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
             if (wide) {
                 what.addView(faceButton, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
-                addView(what, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                addView(what, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1.3f))
                 addView(how, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
             } else {
                 addView(what)
@@ -298,9 +304,10 @@ class MainActivity : Activity(), Controller.Ui {
     /** Icono y texto juntos en el centro del botón. */
     private fun TextView.centerWithIcon() {
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
-        compoundDrawablePadding = dp(8)
+        val gap = dp(if (tight) 5 else 8)
+        compoundDrawablePadding = gap
         addOnLayoutChangeListener { view, left, _, right, _, _, _, _, _ ->
-            val side = maxOf(dp(4), (right - left - dp(22) - dp(8) - paint.measureText(text.toString()).toInt()) / 2)
+            val side = maxOf(dp(2), (right - left - dp(if (tight) 18 else 22) - gap - paint.measureText(text.toString()).toInt()) / 2)
             if (view.paddingLeft != side) view.post { setPadding(side, 0, 0, 0) }
         }
     }
@@ -468,9 +475,10 @@ class MainActivity : Activity(), Controller.Ui {
 
     override fun showDevices() {
         arrange()
-        for ((mode, view) in modes) {
-            view.paintButton(mode == controller.mode)
-            val drawing = getDrawable(mode.icon)!!.mutate().apply { setTint(view.currentTextColor); setBounds(0, 0, dp(22), dp(22)) }
+        for ((view, picture, chosen) in modes.map { (mode, view) -> Triple(view, mode.icon, mode == controller.mode) } +
+            Triple(cameraButton, R.drawable.ic_camera, false)) {
+            view.paintButton(chosen)
+            val drawing = getDrawable(picture)!!.mutate().apply { setTint(view.currentTextColor); dp(if (tight && !wide) 18 else 22).let { setBounds(0, 0, it, it) } }
             if (wide) view.setCompoundDrawablesRelative(null, drawing, null, null)
             else view.setCompoundDrawablesRelative(drawing, null, null, null)
         }
@@ -675,7 +683,7 @@ class MainActivity : Activity(), Controller.Ui {
         settings.writing -> {
             getSystemService(InputMethodManager::class.java)!!.hideSoftInputFromWindow(input.windowToken, 0)
             input.clearFocus()
-            if (controller.input.isBlank()) controller.translateInput() else withDownload(controller::translateInput)
+            if (controller.input.isBlank()) controller.translateInput() else withDownload(controller.download, controller::translateInput)
         }
         controller.running -> controller.stop()
         else -> begin()
@@ -694,19 +702,7 @@ class MainActivity : Activity(), Controller.Ui {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             return requestPermissions(wanted.toTypedArray(), 1)
         }
-        withDownload(::capture)
-    }
-
-    /** Con datos móviles se pregunta antes de descargar. */
-    private fun withDownload(go: () -> Unit) {
-        val missing = controller.download
-        val metered = getSystemService(ConnectivityManager::class.java)!!.isActiveNetworkMetered
-        if (missing > 0 && metered) {
-            AlertDialog.Builder(this).setTitle("Descargar ${missing / 1_000_000} MB")
-                .setMessage("Solo hace falta la primera vez. Ahora mismo usarías tus datos móviles: es mejor con wifi.")
-                .setPositiveButton("Descargar ahora") { _, _ -> go() }
-                .setNegativeButton("Esperar al wifi", null).show()
-        } else go()
+        withDownload(controller.download, ::capture)
     }
 
     private fun capture() {
@@ -789,7 +785,6 @@ class MainActivity : Activity(), Controller.Ui {
 
     private companion object {
         val LANGUAGES = linkedMapOf("es" to "Español", "en" to "Inglés")
-        val DIRECTIONS = linkedMapOf("" to "Automático (español o inglés)", "es" to "Español → Inglés", "en" to "Inglés → Español")
         const val SILENT = "Sin voz (solo subtítulos)"
         const val DEFAULT = "Automático"
     }

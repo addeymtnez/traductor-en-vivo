@@ -3,6 +3,7 @@ package app.traductorenvivo
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Rect
 import android.os.SystemClock
 import android.util.Log
@@ -33,22 +34,25 @@ class PhoneTest {
     private val controller get() = app.controller
 
     @Before fun permissions() {
-        for (name in listOf("RECORD_AUDIO", "POST_NOTIFICATIONS")) shell("pm grant ${app.packageName} android.permission.$name")
+        for (name in listOf("RECORD_AUDIO", "POST_NOTIFICATIONS", "CAMERA")) shell("pm grant ${app.packageName} android.permission.$name")
         shell("appops set ${app.packageName} PROJECT_MEDIA allow") // evita la pregunta de Android
     }
 
     private fun shell(command: String) =
         test.uiAutomation.executeShellCommand(command).use { android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes() }
 
+    private var opened: android.app.Activity? = null // la cámara, cuando está abierta
+    private val screen get() = opened ?: rule.activity
+
     private fun ui(action: () -> Unit) = test.runOnMainSync(action)
     private fun press(text: String) {
         lateinit var found: TextView
-        ui { found = find(rule.activity.window.decorView, text) ?: error("No está «$text»"); found.performClick() }
+        ui { found = find(screen.window.decorView, text) ?: error("No está «$text»"); found.performClick() }
         SystemClock.sleep(400)
     }
 
     private fun find(view: android.view.View, text: String): TextView? = when {
-        view is TextView && view.text.toString() == text && view.isShown -> view
+        view is TextView && view.text.toString().trim() == text && view.isShown -> view
         view is android.view.ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it), text) }
         else -> null
     }
@@ -161,10 +165,12 @@ class PhoneTest {
                 val high = text.height + view.compoundPaddingTop + view.compoundPaddingBottom
                 assertTrue("«${view.text}» sale cortado: $wide de ${view.width} y $high de ${view.height}",
                     wide <= view.width + 2 && high <= view.height + 2)
+                val row = view.parent
+                if (row is android.widget.LinearLayout) assertTrue("«${view.text}» se sale por abajo: ${view.bottom} de ${row.height}", view.bottom <= row.height + 2)
             }
             if (view is android.view.ViewGroup && view !is android.widget.ScrollView) (0 until view.childCount).forEach { check(view.getChildAt(it)) }
         }
-        check(rule.activity.window.decorView)
+        check(screen.window.decorView)
     }
 
     /** Espera a que la app se vea entera tras girar: el teléfono simulado a veces tarda y la pantalla sale negra. */
@@ -487,6 +493,104 @@ class PhoneTest {
         val box = edit(rule.activity.window.decorView)!!
         assertTrue("La caja perdió el cursor al salir el teclado", box.hasFocus())
         assertTrue("La caja no se ve: ${box.height}", box.height >= box.lineHeight)
+    }
+
+    /** Cámara de verdad y fotos con texto: un cartel, un menú en español y una hoja torcida. */
+    @Test fun g_photos() {
+        clean()
+        press("Iniciar")
+        waitFor(600, "No empezó") { controller.status.startsWith("Escuchando") }
+        val monitor = test.addMonitor(CameraActivity::class.java.name, null, false)
+        press("Cámara")
+        val camera = monitor.waitForActivityWithTimeout(20_000) as? CameraActivity ?: error("No se abrió la cámara")
+        opened = camera
+        try {
+            waitFor(60, "No se abrió la cámara: ${camera.message}") { camera.message.startsWith("Apunta") }
+            assertTrue("Siguió escuchando", !controller.running)
+            SystemClock.sleep(2500)
+            whole()
+            picture("23-camara")
+            press("Tomar foto")
+            waitFor(60, "No tomó la foto") { camera.showingPhoto && !camera.message.startsWith("Leyendo") }
+            Log.i(TAG, "foto simulada: ${camera.message}")
+            press("Otra foto")
+            waitFor(20, "No volvió a la cámara") { !camera.showingPhoto && camera.message.startsWith("Apunta") }
+
+            photo(camera, sheet(1200, 900, Color.rgb(20, 90, 60), Color.WHITE,
+                listOf("NO SMOKING" to 110f, "Please keep this door closed" to 60f, "at all times. Thank you." to 60f)), "es", "puerta", "gracias", "fumar")
+            assertTrue("Partió la frase: ${camera.translated}", camera.translated.lines().size == 2)
+            whole()
+            picture("24-foto-cartel")
+            press("Ver original")
+            press("Ver traducción")
+            press("Oír")
+            waitFor(20, "No leyó la foto") { controller.isSpeaking("es") }
+            press("Parar")
+            press("Copiar")
+
+            photo(camera, sheet(1000, 1300, Color.rgb(250, 245, 230), Color.rgb(70, 40, 20),
+                listOf("Menú del día" to 90f, "Sopa de pollo" to 55f, "Arroz con frijoles negros" to 55f, "Ensalada verde" to 55f, "Pan y agua" to 55f, "12.50" to 55f)), "en", "chicken", "rice", "salad", "water")
+            assertTrue("Mezcló los platos: ${camera.translated}", camera.translated.lines().size == 5)
+            val sizes = camera.sizes.drop(1) // sin el título
+            Log.i(TAG, "letras del menú: ${camera.sizes}")
+            assertTrue("Letra desigual en el menú: $sizes", sizes.max() < sizes.min() * 1.15f)
+            picture("25-foto-menu")
+
+            val page = sheet(1100, 800, Color.rgb(235, 235, 235), Color.BLACK, listOf(
+                "The office will be closed" to 60f, "tomorrow because of the storm." to 60f, "We will open again on Monday." to 60f))
+            photo(camera, Bitmap.createBitmap(page, 0, 0, page.width, page.height, android.graphics.Matrix().apply { postRotate(9f) }, true),
+                "es", "oficina", "tormenta", "lunes")
+            assertTrue("Partió el párrafo: ${camera.translated}", camera.translated.lines().size == 1)
+            picture("26-foto-torcida")
+
+            ui { camera.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+            SystemClock.sleep(3000)
+            whole()
+            picture("27-foto-horizontal")
+            ui { camera.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+            SystemClock.sleep(3000)
+            assertTrue("Girar borró la foto", camera.translated.isNotEmpty())
+            shell("wm size 840x1870")
+            SystemClock.sleep(2500)
+            whole()
+            picture("28-foto-estrecho")
+            shell("wm size reset")
+            SystemClock.sleep(2500)
+
+            ui { camera.read(Bitmap.createBitmap(600, 600, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }) }
+            waitFor(30, "No avisó de que no hay texto") { camera.message.startsWith("No encontré texto") }
+            press("Salir")
+        } finally {
+            shell("wm size reset")
+            test.removeMonitor(monitor)
+            opened = null
+            if (!camera.isFinishing) ui { camera.finish() }
+        }
+        SystemClock.sleep(2000)
+        // Al volver, el micrófono sigue funcionando.
+        press("Iniciar")
+        waitFor(60, "No volvió a escuchar") { controller.status.startsWith("Escuchando") }
+        clean()
+    }
+
+    private fun photo(camera: CameraActivity, picture: Bitmap, to: String, vararg words: String) {
+        ui { camera.read(picture) }
+        val end = if (to == "es") "Traducido del inglés al español." else "Traducido del español al inglés."
+        try {
+            waitFor(90, "No tradujo la foto") { camera.message == end }
+        } catch (e: AssertionError) { throw AssertionError("${e.message} · foto: ${camera.message}") }
+        Log.i(TAG, "foto | ${camera.translated.replace("\n", " / ")}")
+        assertTrue("Falta algo en: ${camera.translated}", words.all { it in camera.translated.lowercase() })
+    }
+
+    /** Una hoja con líneas de texto, como si fuera una foto. */
+    private fun sheet(width: Int, height: Int, back: Int, ink: Int, lines: List<Pair<String, Float>>): Bitmap {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap).apply { drawColor(back) }
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = ink }
+        var y = 160f
+        for ((text, size) in lines) { paint.textSize = size; canvas.drawText(text, 80f, y, paint); y += size * 1.7f }
+        return bitmap
     }
 
     private fun write(text: String) {

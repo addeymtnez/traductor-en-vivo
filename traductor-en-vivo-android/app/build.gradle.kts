@@ -59,6 +59,11 @@ android {
 dependencies {
     implementation(files(sherpa))
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    val camera = "1.4.2"
+    implementation("androidx.camera:camera-camera2:$camera")
+    implementation("androidx.camera:camera-lifecycle:$camera")
+    implementation("androidx.camera:camera-view:$camera")
+    implementation("com.google.mlkit:text-recognition:16.0.1") // lee texto sin internet; el modelo va dentro
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:rules:1.6.1")
