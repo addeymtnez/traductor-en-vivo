@@ -73,6 +73,7 @@ def self_test(report_path: str) -> int:
 
     from traductor.audio import Resampler
     from traductor.models import NllbTranslator, WhisperTranscriber, whisper_name
+    from traductor.writing import translate_text
 
     lines = []
     try:
@@ -94,6 +95,7 @@ def self_test(report_path: str) -> int:
         nllb = NllbTranslator(config.nllb_model, config.nllb_threads)
         lines.append("nllb: " + nllb.translate("Good morning everyone. Thank you for joining the call."))
         lines.append("al inglés: " + nllb.translate("¿Dónde está la estación de tren?", "es"))
+        lines.append("escrito: " + translate_text(nllb, "hola como estas", None, "es")[0])
         if getattr(sys, "frozen", False):
             # Sin este complemento el .exe abriría igual, pero no encontraría ninguna salida de audio.
             plugins = [p.name for p in Path(sys._MEIPASS).glob("PySide6/**/plugins/multimedia/*.dll")]

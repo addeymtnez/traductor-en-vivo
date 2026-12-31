@@ -5,10 +5,10 @@ from html import escape
 
 import numpy as np
 from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QActionGroup, QColor, QDesktopServices, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QActionGroup, QColor, QDesktopServices, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton, QSizeGrip,
-    QVBoxLayout, QWidget,
+    QPlainTextEdit, QVBoxLayout, QWidget,
 )
 
 from .audio import MIC, SYSTEM, AudioError
@@ -16,6 +16,7 @@ from .config import DATA_DIR, Config, other
 from .engine_base import Status, Subtitle
 from .speech import Pace
 from .voice import RATE as VOICE_RATE
+from .writing import MAX_LETTERS, Writer
 from .widgets import (
     ERROR, GRAY, HEADER_ORANGE, INK, ORANGE, ORANGE_DARK, STYLE, DeviceBox, EdgeGrip, LevelBar, ModeButton, Reader,
     WindowButton, icon, restyle,
@@ -29,7 +30,10 @@ MODELS = [
 VOICE_SPEEDS = [(0, "Pausada"), (2, "Normal"), (4, "Rápida")]
 LANGUAGES = {"es": "Español", "en": "Inglés"}
 TALK = "talk"  # conversación; los otros modos son MIC y SYSTEM
-MODES = {MIC: ("Micrófono", "mic"), SYSTEM: ("Vídeos", "video"), TALK: ("Conversación", "talk")}
+WRITE = "write"  # texto escrito, sin escuchar
+MODES = {MIC: ("Micrófono", "mic"), SYSTEM: ("Vídeos", "video"), TALK: ("Conversación", "talk"), WRITE: ("Escribir", "write")}
+DIRECTIONS = [("Automático (español o inglés)", None), ("Español → Inglés", "es"), ("Inglés → Español", "en")]
+WRITE_HELP = "Escribe o pega un texto y pulsa Traducir."
 
 NO_VOICE_OUTPUT = None  # opción «Sin voz» del selector de salida
 VOICE_NAMES = {"es": "spanish_voice", "en": "english_voice"}
@@ -57,6 +61,7 @@ def same_device(a: str, b: str) -> bool:
 class SubtitleWindow(QWidget):
     # Estas señales llevan los avisos de otros hilos al hilo de la interfaz.
     event_received = Signal(object)
+    _written_event = Signal(object)  # llega desde el hilo que traduce lo escrito
     voice_failed = Signal(str, str)
     hotkey_pressed = Signal()
     hotkey_failed = Signal(str)
@@ -68,11 +73,13 @@ class SubtitleWindow(QWidget):
     HEADER = 46
 
     def __init__(self, make_engine, inputs, voice, player, transcript, config: Config,
-                 save=lambda _config: None, quieter=None, download=lambda _config: 0, playing=list):
+                 save=lambda _config: None, quieter=None, download=lambda _config: 0, playing=list,
+                 make_writer=Writer):
         """`make_engine(on_event, config)` y `voice(on_audio, on_error)` crean el motor y la voz.
 
         `quieter.set(True)` baja los vídeos. `download(config)`: MB por descargar si internet es de pago por uso.
         `playing()`: salidas por las que suena ahora otro programa.
+        `make_writer(on_event, config)` crea el traductor de texto escrito.
         """
         super().__init__()
         self._make_engine = make_engine
@@ -85,6 +92,10 @@ class SubtitleWindow(QWidget):
         self._quieter = quieter
         self._download = download
         self._playing = playing
+        self._make_writer = make_writer
+        self._writer = None  # se crea al traducir el primer texto
+        self._written = ("", "en")  # texto ya traducido y su idioma
+        self._write_turn = 0
         self._sound_at = 0.0  # última vez que llegó sonido
         self._silence_told = False
         self._searched: list[str] = []  # salidas que Windows nombra y no se pueden escuchar
@@ -105,6 +116,7 @@ class SubtitleWindow(QWidget):
         self._partial: Subtitle | None = None
         self._generation = 0
         self.event_received.connect(self._on_event)
+        self._written_event.connect(self._on_written)
         self.voice_failed.connect(self._on_voice_failed)
         self.hotkey_pressed.connect(self.toggle)
         self.hotkey_failed.connect(self._show_notice)
@@ -165,6 +177,7 @@ class SubtitleWindow(QWidget):
         bar.rangeChanged.connect(lambda _low, high: bar.setValue(high) if self._following else None)
         body.addWidget(self.text, 1)
         body.addWidget(self._build_faces(), 1)
+        body.addWidget(self._build_writing(), 1)
         body.addLayout(self._build_footer())
         layout.addLayout(body, 1)
 
@@ -229,6 +242,11 @@ class SubtitleWindow(QWidget):
         for code, name in LANGUAGES.items():
             self.language_box.addItem(f"Oír en {name.lower()}", code)
         self.language_box.activated.connect(lambda _i: self._choose_language(self.language_box.currentData()))
+        self.direction_box = DeviceBox("De qué idioma a cuál se traduce lo que escribes")
+        self.direction_box.setObjectName("language")
+        for name, code in DIRECTIONS:
+            self.direction_box.addItem(name, code)
+        self.direction_box.activated.connect(lambda _i: self._translate_written() if self.input_text.toPlainText().strip() else None)
         self.output_box = DeviceBox("Por dónde se oye la traducción")
         self.output_box.opening.connect(self._load_outputs)
         self.output_box.activated.connect(lambda _i: self._output_chosen())
@@ -253,6 +271,7 @@ class SubtitleWindow(QWidget):
         how.setSpacing(4)
         how.addWidget(self._caption("Idioma de la traducción"))
         how.addWidget(self.language_box)
+        how.addWidget(self.direction_box)
         how.addSpacing(4)
         how.addWidget(self._caption("La voz suena por"))
         output = QHBoxLayout()
@@ -266,8 +285,8 @@ class SubtitleWindow(QWidget):
         row = QHBoxLayout(self.controls)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(14)
-        row.addLayout(what, 1)
-        row.addWidget(card, 1)
+        row.addLayout(what, 4)
+        row.addWidget(card, 3)
         return self.controls
 
     def _caption(self, text: str, name: str = "caption") -> QLabel:
@@ -300,6 +319,46 @@ class SubtitleWindow(QWidget):
             self.face_texts.append(text)
         self.faces.hide()
         return self.faces
+
+    def _build_writing(self) -> QWidget:
+        """A la izquierda se escribe y a la derecha sale la traducción."""
+        self.writing = QWidget()
+        row = QHBoxLayout(self.writing)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        self.input_text = QPlainTextEdit()
+        self.input_text.setPlaceholderText("Escribe o pega aquí")
+        self.input_text.setAccessibleName("Texto que quieres traducir")
+        self.input_text.setTabChangesFocus(True)
+        self.output_text = Reader()
+        self.output_text.setAccessibleName("Traducción")
+        self.output_text.welcome.setText("Aquí saldrá la traducción. Puede tener errores: confirma lo importante.")
+        for keys in ("Ctrl+Return", "Ctrl+Enter"):
+            QShortcut(QKeySequence(keys), self.input_text, self._translate_written, context=Qt.ShortcutContext.WidgetShortcut)
+        self.paste_button = self._plain("Pegar", "Pega lo que tengas copiado", self.input_text.paste)
+        self.erase_button = self._plain("Borrar", "Borra el texto y su traducción", self._erase_written)
+        self.say_button = self._plain("Oír", "Dice la traducción por la salida elegida", self._say_written)
+        self.copy_button = self._plain("Copiar", "Copia la traducción", lambda: self._copy(self._written[0]))
+        for text, buttons in ((self.input_text, (self.paste_button, self.erase_button)),
+                              (self.output_text, (self.say_button, self.copy_button))):
+            card = QFrame()
+            card.setObjectName("card")
+            box = QVBoxLayout(card)
+            box.setContentsMargins(10, 8, 10, 10)
+            box.setSpacing(6)
+            box.addWidget(text, 1)
+            bar = QHBoxLayout()
+            bar.setSpacing(8)
+            for button in buttons:
+                bar.addWidget(button)
+            bar.addStretch(1)
+            box.addLayout(bar)
+            row.addWidget(card, 1)
+        self.output_text.welcome.setStyleSheet("font-size: 13px")
+        self._size_writing()
+        self._show_written("", "en")
+        self.writing.hide()
+        return self.writing
 
     def _build_footer(self) -> QHBoxLayout:
         self.toggle_button = QPushButton("Iniciar")
@@ -337,14 +396,25 @@ class SubtitleWindow(QWidget):
         self.controls_button.setText(" Mostrar ajustes" if self._hidden else " Ocultar ajustes")
         self.controls_button.setIcon(icon("more" if self._hidden else "less", "white"))
         self.controls_button.setToolTip("Vuelve a mostrar los botones" if self._hidden else "Deja más sitio para leer")
-        self.text.setHidden(self._facing)
+        writing = self._config.writing
+        self.text.setHidden(self._facing or writing)
+        self.writing.setHidden(not writing)
+        self.heard.setHidden(writing)
+        self.language_box.setHidden(writing)
+        self.direction_box.setHidden(not writing)
+        for widget in (self.input_caption, self.input_box):
+            widget.setHidden(writing)
+        if not self._running:
+            self.toggle_button.setText("Traducir" if writing else "Iniciar")
+        self.toggle_button.setToolTip("Traducir (Ctrl+Intro)" if writing else "Iniciar o pausar (Ctrl+Alt+P)")
         self.faces.setHidden(not self._facing)
         self.leave_button.setHidden(not self._facing)
         self._fit()
 
     def _fit(self) -> None:
         """Sin los ajustes, la ventana puede ser pequeña y quedar flotando sobre un vídeo."""
-        self.setMinimumSize(*((700, 240) if self._hidden or self._facing else (780, 420)))
+        small = self._hidden or self._facing
+        self.setMinimumSize(700 if small else 780, (240 if small else 420) + (60 if self._config.writing else 0))
 
     def _face(self, on: bool) -> None:
         self._facing = on
@@ -353,6 +423,8 @@ class SubtitleWindow(QWidget):
 
     @property
     def mode(self) -> str:
+        if self._config.writing:
+            return WRITE
         return TALK if self._config.conversation else self._config.source
 
     @property
@@ -363,11 +435,14 @@ class SubtitleWindow(QWidget):
     def _show_mode(self) -> None:
         mode, theirs = self.mode, LANGUAGES[other(self._config.language)].lower()
         self.mode_buttons[mode].setChecked(True)
+        self._arrange()
         self.language_box.setCurrentIndex(self.language_box.findData(self._config.language))
         if mode == TALK:
             output = self._output_for(other(self._config.language))
             where = f" La otra persona oye el {theirs} por «{output or 'la salida de Windows'}»." if output is not None else ""
             self.hint.setText(f"Hablen por turnos.{where}")
+        elif mode == WRITE:
+            self.hint.setText("Traduce un mensaje, un correo o cualquier texto. Reconoce solo si está en español o en inglés.")
         else:
             self.hint.setText(f"Traduce a quien habla {theirs} cerca de ti." if mode == MIC
                               else f"Traduce el {theirs} que suena en YouTube, Zoom y otros programas.")
@@ -389,15 +464,20 @@ class SubtitleWindow(QWidget):
         self._load_devices()
         self._show_mode()
         self._render()
-        if was_running:
+        if was_running and not self._config.writing:
             self._start()
         self._warn_same_device()
 
     def _choose_mode(self, mode: str) -> None:
-        if mode == TALK and mode != self.mode:
-            self._change(conversation=True)
-        elif mode != self.mode:
-            self._change(conversation=False, source=mode)
+        if mode == self.mode:
+            return
+        if mode == WRITE:
+            self._change(writing=True)
+            self.input_text.setFocus()
+        elif mode == TALK:
+            self._change(writing=False, conversation=True)
+        else:
+            self._change(writing=False, conversation=False, source=mode)
 
     def _choose_language(self, language: str) -> None:
         if language != self._config.language:
@@ -411,6 +491,7 @@ class SubtitleWindow(QWidget):
         self.spoken.set_level(0.7 if speaking else 0.0)
         if self._quieter:
             self._quieter.set(speaking and self._running and self.source == SYSTEM and self._config.lower_video)
+        self.say_button.setText("Parar" if speaking and self._config.writing else "Oír")
         waiting = speaking and self._running and self._current is not None and self._hears_voice()
         if waiting != self._waiting:
             self._waiting = waiting
@@ -490,6 +571,57 @@ class SubtitleWindow(QWidget):
         self._quiet()
         self._set_option("other_output", name)
         self._show_mode()
+
+    # --- texto escrito ---
+
+    def _translate_written(self) -> None:
+        text = self.input_text.toPlainText().strip()
+        if not text:
+            self.input_text.setFocus()
+            return self._show_status(WRITE_HELP)
+        if len(text) > MAX_LETTERS:
+            return self._show_status(f"El texto es muy largo. Traduce hasta {MAX_LETTERS} letras cada vez.", error=True)
+        if not self._agree_to_download():
+            return
+        if self._writer is None:
+            self._writer = self._make_writer(lambda event: self._written_event.emit(event), self._config)
+        self._quiet()
+        self._show_written("", "en")
+        self._show_status("Traduciendo… La primera vez prepara el traductor y tarda un poco más.")
+        self._write_turn = self._writer.translate(text, self.direction_box.currentData(), self._config.language)
+
+    def _on_written(self, event) -> None:
+        if isinstance(event, Status):
+            return self._show_status(event.message, event.error)
+        if event.turn != self._write_turn:
+            return
+        self._show_written(event.text, event.source)
+        if event.done:
+            names = (LANGUAGES[c].lower() for c in (event.source, other(event.source)))
+            self._show_status("Traducido del {} al {}.".format(*names))
+
+    def _show_written(self, text: str, source: str) -> None:
+        self._written = text, source
+        self.output_text.setPlainText(text)
+        for button in (self.say_button, self.copy_button):
+            button.setEnabled(bool(text))
+
+    def _erase_written(self) -> None:
+        self._write_turn = -1
+        if self._writer:
+            self._writer.cancel()
+        self._quiet()
+        self.input_text.clear()
+        self._show_written("", "en")
+        self._show_status(WRITE_HELP)
+        self.input_text.setFocus()
+
+    def _say_written(self) -> None:
+        if self._player.speaking:
+            return self._quiet()
+        self._quiet()
+        text, source = self._written
+        self._say(text, other(source), self._config.voice_speed)
 
     # --- las frases ---
 
@@ -596,7 +728,12 @@ class SubtitleWindow(QWidget):
 
     def _resize_font(self, delta: int) -> None:
         self._set_option("font_size", min(60, max(14, self._config.font_size + delta)))
+        self._size_writing()
         self._render()
+
+    def _size_writing(self) -> None:
+        for text in (self.input_text, self.output_text):
+            text.setStyleSheet(f"font-size: {max(14, self._config.font_size * 3 // 4)}px")
 
     def _open_folder(self) -> None:
         self._transcript.folder.mkdir(parents=True, exist_ok=True)
@@ -636,6 +773,8 @@ class SubtitleWindow(QWidget):
 
         En una conversación, la otra persona oye el suyo por la bocina.
         """
+        if self._config.writing:  # aquí la voz solo suena si pulsas «Oír»
+            return self._config.voice_output
         if not self._config.speak:
             return None
         if not self._config.conversation or language == self._config.language:
@@ -677,7 +816,7 @@ class SubtitleWindow(QWidget):
     def _warn_same_device(self) -> None:
         device = self._selected()
         output = self._config.voice_output or (self._outputs[0] if self._outputs else "")
-        if (self._config.speak and self._config.mute_while_speaking and device and device.kind == SYSTEM
+        if (self._config.speak and not self._config.writing and self._config.mute_while_speaking and device and device.kind == SYSTEM
                 and same_device(output, device.name)):
             self._show_notice(SAME_DEVICE)
         elif self._message[0] == SAME_DEVICE:  # ya está resuelto: el aviso sobra
@@ -714,6 +853,9 @@ class SubtitleWindow(QWidget):
         self._update_start_button()
 
     def _update_start_button(self) -> None:
+        if self._config.writing:
+            self.toggle_button.setEnabled(True)
+            return self._show_status(WRITE_HELP)
         available = self._selected() is not None
         self.toggle_button.setEnabled(available or self._running)
         if self._running:
@@ -747,7 +889,9 @@ class SubtitleWindow(QWidget):
     # --- escuchar y pausar ---
 
     def toggle(self) -> None:
-        if self._running:
+        if self._config.writing:
+            self._translate_written()
+        elif self._running:
             self._stop()
         elif self.toggle_button.isEnabled():
             self._start()
@@ -756,10 +900,7 @@ class SubtitleWindow(QWidget):
         device = self._selected()
         if device is None:
             return
-        megabytes = self._download(self._config)
-        if megabytes and not self._ask(
-                f"Descargar {megabytes} MB", "Solo hace falta la primera vez. Ahora mismo usas una conexión con datos "
-                "limitados: es mejor con wifi.", "Descargar ahora", "Esperar al wifi"):
+        if not self._agree_to_download():
             return
         if not self._open(device):
             return
@@ -768,6 +909,12 @@ class SubtitleWindow(QWidget):
         restyle(self.toggle_button, "running", True)
         self._watchdog.start()
         self._engine.start()
+
+    def _agree_to_download(self) -> bool:
+        megabytes = self._download(self._config)
+        return not megabytes or self._ask(
+            f"Descargar {megabytes} MB", "Solo hace falta la primera vez. Ahora mismo usas una conexión con datos "
+            "limitados: es mejor con wifi.", "Descargar ahora", "Esperar al wifi")
 
     def _open(self, device) -> bool:
         try:
@@ -1036,6 +1183,8 @@ class SubtitleWindow(QWidget):
         self._keep_partial()
         self._inputs.close()
         self._engine.close()
+        if self._writer:
+            self._writer.close()
         self._voice.close()
         if self._quieter:
             self._quieter.close()

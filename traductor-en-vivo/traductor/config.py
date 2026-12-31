@@ -21,6 +21,7 @@ class Config:
     font_size: int = 26
     language: str = "es"  # idioma en el que quieres oír y leer la traducción
     source: str = "mic"  # "mic" o "system"
+    writing: bool = False  # traducir texto escrito
     conversation: bool = False  # dos sentidos por el micrófono: inglés ↔ español
     mic_device: str = ""  # vacío = predeterminado de Windows
     system_device: str = ""

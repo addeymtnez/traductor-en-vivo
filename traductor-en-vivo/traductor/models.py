@@ -1,5 +1,7 @@
 """Envoltorios de los modelos de IA."""
+import functools
 import re
+import threading
 
 import numpy as np
 
@@ -19,8 +21,10 @@ def missing_megabytes(config: Config) -> int:
     from huggingface_hub import try_to_load_from_cache
 
     whisper = whisper_name(config)
-    sizes = {f"Systran/faster-whisper-{whisper}": {"tiny": 78, "base": 148, "small": 486}.get(whisper.removesuffix(".en"), 1500),
-             config.nllb_model: 630}
+    sizes = {config.nllb_model: 630}
+    if not config.writing:
+        size = {"tiny": 78, "base": 148, "small": 486}.get(whisper.removesuffix(".en"), 1500)
+        sizes[f"Systran/faster-whisper-{whisper}"] = size
     return sum(size for repo, size in sizes.items() if not isinstance(try_to_load_from_cache(repo, "model.bin"), str))
 
 
@@ -103,6 +107,11 @@ class NllbTranslator:
                     results[i] = tidy(result, sentences[i])
         return " ".join(results)
 
+    def sentence(self, sentence: str, source: str) -> str:
+        """Una frase escrita: se traduce tal cual, sin quitarle muletillas."""
+        result = lookup(sentence, source) or tidy(self._translate([sentence], source, True)[0], sentence)
+        return re.sub(r"(?<=\w) '(?=(?:t|s|m|d|re|ll|ve)\b)", "'", result)  # «can 't»
+
     def _translate(self, sentences: list[str], source: str, careful: bool) -> list[str]:
         target = CODES["es" if source == "en" else "en"]
         sources = [
@@ -117,6 +126,20 @@ class NllbTranslator:
 
     def _decode(self, tokens: list[str]) -> str:
         return self._tokenizer.decode([self._tokenizer.token_to_id(t) for t in tokens]).strip()
+
+
+_loading = threading.Lock()
+
+
+def shared_translator(repo: str, threads: int) -> NllbTranslator:
+    """Ocupa mucha memoria: hablar y escribir usan el mismo."""
+    with _loading:
+        return _translator(repo, threads)
+
+
+@functools.lru_cache(maxsize=1)
+def _translator(repo: str, threads: int) -> NllbTranslator:
+    return NllbTranslator(repo, threads)
 
 
 def tidy(translation: str, original: str) -> str:

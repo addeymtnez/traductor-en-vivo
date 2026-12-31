@@ -12,7 +12,8 @@ from traductor.audio import MIC, SYSTEM, AudioError, Device
 from traductor.config import Config
 from traductor.engine_base import Status, Subtitle
 from traductor.transcript import Transcript
-from traductor.window import PRIVACY, SAME_DEVICE, TALK, TEST_PHRASES, WAIT, SubtitleWindow
+from traductor.writing import MAX_LETTERS, Written
+from traductor.window import PRIVACY, SAME_DEVICE, TALK, TEST_PHRASES, WAIT, WRITE, SubtitleWindow
 
 
 class FakeInputs:
@@ -86,6 +87,15 @@ def choose(box, text):
 def choose_output(w, text): choose(w.output_box, text)
 
 
+class FakeWriter:
+    def __init__(self, emit, _config): self.emit, self.asked = emit, []
+    def translate(self, text, source, fallback):
+        self.asked.append((text, source, fallback))
+        return len(self.asked)
+    def cancel(self): self.cancelled = True
+    def close(self): pass
+
+
 class FakeQuieter:
     low = closed = False
     def set(self, low): self.low = low
@@ -96,7 +106,7 @@ class FakeQuieter:
 def win(tmp_path):
     QApplication.instance() or QApplication([])
     w = SubtitleWindow(FakeEngine, FakeInputs(), FakeVoice, FakePlayer(), Transcript(tmp_path),
-                       Config(keep_transcript=True, speak=False), quieter=FakeQuieter())
+                       Config(keep_transcript=True, speak=False), quieter=FakeQuieter(), make_writer=FakeWriter)
     yield w
     w.close()
 
@@ -502,6 +512,45 @@ def test_videos_tell_when_nothing_is_sounding(win):
     assert win.status.text() == "Escuchando…"
 
 
+def test_written_text_is_translated_heard_and_copied(win):
+    win.show()
+    win.toggle()
+    win.mode_buttons[WRITE].click()
+    assert not win._running and win.writing.isVisible() and win.text.isHidden() and win.input_box.isHidden()
+    assert win.toggle_button.text() == "Traducir" and win.toggle_button.isEnabled()
+    win.toggle_button.click()
+    assert win._writer is None and "Escribe" in win.status.text()  # vacío: no hace nada
+    assert not win.say_button.isEnabled()
+    win.input_text.setPlainText("  Mañana no puedo ")
+    win.toggle_button.click()
+    assert win._writer.asked == [("Mañana no puedo", None, "es")]
+    win._writer.emit(Written(1, "I can't", "es", False))
+    assert win.output_text.toPlainText() == "I can't"
+    win._writer.emit(Written(1, "I can't tomorrow", "es", True))
+    win._writer.emit(Written(0, "vieja", "es", True))  # respuesta de un texto anterior
+    assert win.output_text.toPlainText() == "I can't tomorrow" and "del español al inglés" in win.status.text()
+    win.copy_button.click()
+    assert QApplication.clipboard().text() == "I can't tomorrow"
+    win.say_button.click()  # aunque la voz esté apagada, aquí se pide a mano
+    assert win._player.played == [("I can't tomorrow", "")]
+    choose(win.direction_box, "Inglés → Español")  # si se equivocó de idioma, se corrige aquí
+    assert win._writer.asked[-1] == ("Mañana no puedo", "en", "es")
+    win._writer.emit(Status("sin internet", error=True))
+    assert win.status.text() == "sin internet"
+    win.erase_button.click()
+    assert not win.input_text.toPlainText() and not win.output_text.toPlainText() and not win.copy_button.isEnabled()
+    win.input_text.setPlainText("a" * (MAX_LETTERS + 1))
+    win.toggle()
+    assert "muy largo" in win.status.text() and len(win._writer.asked) == 2
+    win.mode_buttons[TALK].click()
+    assert win.text.isVisible() and win.writing.isHidden() and win.toggle_button.text() == "Iniciar" and win.input_box.isVisible()
+    win.toggle()
+    assert win._running
+    win.mode_buttons[WRITE].click()
+    win.mode_buttons[SYSTEM].click()
+    assert win._config.source == SYSTEM and not win._config.conversation and not win._running
+
+
 def test_view_for_two(win):
     win.show()
     win.mode_buttons[TALK].click()
@@ -525,9 +574,9 @@ def test_asks_before_a_big_download_on_limited_data(win, monkeypatch):
 
 
 def check_nothing_is_cut_off(win, picture=lambda _name: None):
-    for mode in (MIC, SYSTEM, TALK):
+    for mode in (MIC, SYSTEM, TALK, WRITE):
         win.mode_buttons[mode].click()
-        for width, height in ((780, 420), (900, 560), (700, 240)):
+        for width, height in ((780, 420), (900, 560), (700, 240 if mode != WRITE else 300)):
             if win._hidden != (width == 700):
                 win.controls_button.click()
             win.resize(width, height)

@@ -1,6 +1,6 @@
 # Traductor en vivo (inglés ↔ español)
 
-Muestra subtítulos y habla en español mientras alguien habla en inglés, o al revés, y traduce conversaciones en los dos sentidos. Es gratis y el audio **no sale de tu PC**.
+Muestra subtítulos y habla en español mientras alguien habla en inglés, o al revés, y traduce conversaciones en los dos sentidos y texto escrito. Es gratis y el audio **no sale de tu PC**.
 
 ## Abrir la app
 
@@ -16,10 +16,11 @@ La primera vez que pulses Iniciar descarga los modelos (unos 800 MB). Después f
 
 ## Uso
 
-1. **Qué quieres traducir:** pulsa uno de los tres botones.
+1. **Qué quieres traducir:** pulsa uno de los cuatro botones.
    - **Micrófono:** alguien habla cerca de ti.
    - **Vídeos:** lo que suena en tu PC (YouTube, Zoom, Meet, Teams). El vídeo puede estar en cualquier ventana: la app escucha el sonido, no la imagen.
    - **Conversación:** dos personas, una en español y otra en inglés.
+   - **Escribir:** un texto que escribes o pegas.
 2. **Idioma de la traducción:** «Oír en español» traduce del inglés. «Oír en inglés» traduce del español; la primera vez descarga otro modelo (unos 150 MB).
 3. **La voz suena por:** elige tus audífonos u otra salida y pulsa **Probar**. «Automático» usa la salida de Windows. Con «Sin voz» solo hay subtítulos.
 4. Pulsa **Iniciar** o **Ctrl+Alt+P**, que funciona desde cualquier programa.
@@ -43,6 +44,12 @@ Pulsa **Conversación**, luego **Iniciar**, y hablen **por turnos**, con una pau
 La app reconoce sola el idioma. Con frases de menos de 2 segundos puede confundirse. Usa el micrófono de la computadora, no el de los audífonos Bluetooth. Mientras suena la voz, la app no escucha.
 
 Solo funciona con el micrófono: en una llamada, la otra persona no oye la traducción.
+
+### Escribir
+
+Pulsa **Escribir**, escribe o pega un texto y pulsa **Traducir** o **Ctrl+Intro**. Reconoce solo si está en español o en inglés y lo pasa al otro idioma, aunque escribas sin tildes. Si se equivoca, elige el idioma arriba.
+
+Después puedes oír la traducción o copiarla. Mientras escribes, la app no escucha.
 
 ### Opciones
 

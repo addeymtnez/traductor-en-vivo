@@ -41,6 +41,7 @@ QToolTip {{ background: white; color: {INK}; border: 1px solid {LINE}; }}
 #caption {{ font-size: 12px; }}
 #language {{ font-weight: 600; }}
 QMessageBox {{ background: white; }}
+QPlainTextEdit {{ background: transparent; border: none; }}
 QComboBox {{ background: white; border: 1px solid {LINE}; border-radius: 8px; padding: 6px 26px 6px 10px; }}
 QComboBox:hover, QComboBox:focus {{ border-color: {ORANGE}; }}
 QComboBox::drop-down {{ border: none; width: 0; }}
@@ -137,6 +138,8 @@ ICONS = {
              "M12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8s8,3.59 8,8S16.41,20 12,20z",
     "talk": "M21,6h-2v9H6v2c0,0.55 0.45,1 1,1h11l4,4V7C22,6.45 21.55,6 21,6zM17,12V3c0,-0.55 -0.45,-1 -1,-1H3"
             "C2.45,2 2,2.45 2,3v14l4,-4h10C16.55,13 17,12.55 17,12z",
+    "write": "M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34"
+             "c-0.39,-0.39 -1.02,-0.39 -1.41,0l-1.83,1.83l3.75,3.75L20.71,7.04z",
     "options": "M3,17v2h6v-2H3zM3,5v2h10V5H3zM13,21v-2h8v-2h-8v-2h-2v6H13zM7,9v2H3v2h4v2h2V9H7zM21,13v-2H11v2H21z"
                "M15,9h2V7h4V5h-4V3h-2V9z",
     "less": "M12,8l-6,6l1.41,1.41L12,10.83l4.59,4.58L18,14z",
